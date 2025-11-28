@@ -2428,9 +2428,11 @@
 			eq-presets-8gts = /bits/ 16 <0x5555 0x5555>;
 			eq-presets-16gts = /bits/ 8 <0x55 0x55>;
 
+			operating-points-v2 = <&pcie0_opp_table>;
+
 			status = "disabled";
 
-			pcie3_opp_table: opp-table {
+			pcie0_opp_table: opp-table {
 				compatible = "operating-points-v2";
 
 				/* GEN 1 x1 */
