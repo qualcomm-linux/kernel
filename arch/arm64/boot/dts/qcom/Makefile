@@ -636,6 +636,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= monaco-camx-el2.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= monaco-camx-el2.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= monaco-evk-staging.dtbo
+dtb-$(CONFIG_ARCH_QCOM)	+= monaco-rtss-mb.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= monaco-staging.dtbo
 
