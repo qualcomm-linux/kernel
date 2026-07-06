@@ -15,7 +15,6 @@
 #include <linux/bits.h>
 #include <linux/clk.h>
 #include <linux/device.h>
-#include <linux/interconnect.h>
 #include <linux/io-64-nonatomic-hi-lo.h>
 #include <linux/io-pgtable.h>
 #include <linux/iommu.h>
@@ -336,8 +335,6 @@ struct arm_smmu_device {
 	int				num_clks;
 	unsigned int			*irqs;
 	struct clk_bulk_data		*clks;
-	struct icc_path			*icc_path;
-
 	spinlock_t			global_sync_lock;
 
 	/* IOMMU core code handle */
@@ -479,6 +476,8 @@ struct arm_smmu_impl {
 	 * attributes on an interconnect that cannot honour them.
 	 */
 	int prot_mask;
+	int (*runtime_resume)(struct arm_smmu_device *smmu);
+	int (*runtime_suspend)(struct arm_smmu_device *smmu);
 };
 
 bool arm_smmu_capable(struct device *dev, enum iommu_cap cap);
