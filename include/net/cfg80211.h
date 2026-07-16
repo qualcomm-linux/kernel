@@ -5934,6 +5934,14 @@ struct ieee80211_iface_combination {
 	u8 radar_detect_regions;
 
 	/**
+	 * @radar_detect_chan_limit_override:
+	 * skip the default validation that DFS-capable combinations are
+	 * limited to one channel. This does not imply concurrent radar
+	 * detection on multiple channels.
+	 */
+	bool radar_detect_chan_limit_override;
+
+	/**
 	 * @beacon_int_min_gcd:
 	 * This interface combination supports different beacon intervals.
 	 *
