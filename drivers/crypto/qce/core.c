@@ -278,6 +278,9 @@ static int qce_crypto_probe(struct auxiliary_device *auxdev,
 	if (ret)
 		return ret;
 
+	qce->base_phys = res->start;
+	qce->dma_size = resource_size(res);
+
 	ret = devm_qce_dma_request(qce);
 	if (ret)
 		return ret;
@@ -301,10 +304,8 @@ static int qce_crypto_probe(struct auxiliary_device *auxdev,
 			return ret;
 	}
 
-	qce->dma_size = resource_size(res);
 	qce->base_dma = dma_map_resource(dev, res->start, qce->dma_size,
-					 DMA_BIDIRECTIONAL, 0);
-	qce->base_phys = res->start;
+			DMA_BIDIRECTIONAL, 0);
 	ret = dma_mapping_error(dev, qce->base_dma);
 	if (ret)
 		return ret;
