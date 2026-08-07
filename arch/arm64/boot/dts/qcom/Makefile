@@ -658,6 +658,16 @@ dtb-$(CONFIG_ARCH_QCOM)	+= monaco-rtss-mb.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= monaco-staging.dtbo
 
+nord-ride-embedded-camx-dtbs := nord-ride-embedded.dtb nord-ride-embedded-camx.dtbo
+
+dtb-$(CONFIG_ARCH_QCOM)   += nord-ride-embedded-camx.dtb
+dtb-$(CONFIG_ARCH_QCOM)   += nord-ride-embedded-camx.dtbo
+
+nord-rrd-camx-dtbs        := nord-rrd.dtb nord-rrd-camx.dtbo
+
+dtb-$(CONFIG_ARCH_QCOM)   += nord-rrd-camx.dtb
+dtb-$(CONFIG_ARCH_QCOM)   += nord-rrd-camx.dtbo
+
 purwa-evk-camx-dtbs     := purwa-iot-evk.dtb purwa-evk-camx.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= purwa-evk-camx.dtb
