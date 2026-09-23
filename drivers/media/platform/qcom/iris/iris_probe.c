@@ -499,12 +499,17 @@ static const struct of_device_id iris_dt_match[] = {
 		.compatible = "qcom,glymur-iris",
 		.data = &glymur_data,
 	},
-		.compatible = "qcom,milos-iris",
-		.data = &milos_data,
-	},
 	{
 		.compatible = "qcom,kaanapali-iris",
 		.data = &kaanapali_data,
+	},
+	{
+		.compatible = "qcom,maili-iris",
+		.data = &maili_data,
+	},
+	{
+		.compatible = "qcom,milos-iris",
+		.data = &milos_data,
 	},
 	{
 		.compatible = "qcom,qcm2290-venus",
