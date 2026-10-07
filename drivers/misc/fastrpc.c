@@ -94,6 +94,11 @@
 #define FASTRPC_DSP_COMPUTE_LITE	(2)
 #define FASTRPC_DSP_AUDIO		(3)
 
+/* Check if the given flag is used for extended UDMA mapping */
+#define IS_EXTENDED_MAP_FLAG(flag) \
+	((flag) == FASTRPC_MAP_FD_EXTENDED || \
+	 (flag) == FASTRPC_MAP_FD_DELAYED_EXTENDED)
+
 /* Retrives number of input buffers from the scalars parameter */
 #define REMOTE_SCALARS_INBUFS(sc)	(((sc) >> 16) & 0x0ff)
 
@@ -266,6 +271,8 @@ struct fastrpc_map {
 	u64 raddr;
 	u32 attr;
 	u32 flags;
+	/* Mapped through an extended context bank, see FASTRPC_MAP_FD_EXTENDED */
+	bool extended;
 	struct kref refcount;
 };
 
@@ -432,7 +439,7 @@ static void fastrpc_free_map(struct kref *ref)
 			err = qcom_scm_assign_mem(map->dma_addr, map->len,
 				&src_perms, &perm, 1);
 			if (err) {
-				dev_err(map->fl->sctx->dev,
+				dev_err(map->attach->dev,
 					"Failed to assign memory dma_addr %pad size 0x%llx err %d\n",
 					&map->dma_addr, map->len, err);
 				return;
@@ -916,16 +923,18 @@ static const struct dma_buf_ops fastrpc_dma_buf_ops = {
 	.release = fastrpc_release,
 };
 
-static dma_addr_t fastrpc_compute_dma_addr(struct fastrpc_user *fl, dma_addr_t sg_dma_addr)
+static dma_addr_t fastrpc_compute_dma_addr(struct fastrpc_user *fl, dma_addr_t sg_dma_addr,
+					   struct fastrpc_session_ctx *sess)
 {
-	return sg_dma_addr + fastrpc_sid_offset(fl->cctx, fl->sctx);
+	return sg_dma_addr + fastrpc_sid_offset(fl->cctx, sess);
 }
 
-static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
-			      u64 len, u32 attr, struct fastrpc_map **ppmap, int mflags)
+static int fastrpc_map_attach_to_dev(struct fastrpc_user *fl, int fd, u64 len, u32 attr,
+				     struct fastrpc_session_ctx *sess,
+				     struct fastrpc_map **ppmap, int mflags, bool extended)
 {
-	struct fastrpc_session_ctx *sess = fl->sctx;
 	struct fastrpc_map *map = NULL;
+	struct device *dev = sess->dev;
 	struct sg_table *table;
 	struct scatterlist *sgl = NULL;
 	int err = 0, sgl_index = 0;
@@ -940,15 +949,16 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	map->fl = fl;
 	map->fd = fd;
 	map->flags = mflags;
+	map->extended = extended;
 	map->buf = dma_buf_get(fd);
 	if (IS_ERR(map->buf)) {
 		err = PTR_ERR(map->buf);
 		goto get_err;
 	}
 
-	map->attach = dma_buf_attach(map->buf, sess->dev);
+	map->attach = dma_buf_attach(map->buf, dev);
 	if (IS_ERR(map->attach)) {
-		dev_err(sess->dev, "Failed to attach dmabuf\n");
+		dev_err(dev, "Failed to attach dmabuf\n");
 		err = PTR_ERR(map->attach);
 		goto attach_err;
 	}
@@ -963,12 +973,12 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	if (attr & FASTRPC_ATTR_SECUREMAP)
 		map->dma_addr = sg_phys(map->table->sgl);
 	else
-		map->dma_addr = fastrpc_compute_dma_addr(fl, sg_dma_address(map->table->sgl));
+		map->dma_addr = fastrpc_compute_dma_addr(fl, sg_dma_address(map->table->sgl), sess);
 	for_each_sg(map->table->sgl, sgl, map->table->nents,
 		sgl_index)
 		map->size += sg_dma_len(sgl);
 	if (len > map->size) {
-		dev_dbg(sess->dev, "Bad size passed len 0x%llx map size 0x%llx\n",
+		dev_dbg(dev, "Bad size passed len 0x%llx map size 0x%llx\n",
 				len, map->size);
 		err = -EINVAL;
 		goto map_err;
@@ -991,7 +1001,7 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		map->attr = attr;
 		err = qcom_scm_assign_mem(map->dma_addr, (u64)map->len, &src_perms, dst_perms, 2);
 		if (err) {
-			dev_err(sess->dev,
+			dev_err(dev,
 				"Failed to assign memory with dma_addr %pad size 0x%llx err %d\n",
 				&map->dma_addr, map->len, err);
 			goto map_err;
@@ -1014,13 +1024,65 @@ get_err:
 	return err;
 }
 
-static int fastrpc_map_create(struct fastrpc_user *fl, int fd, u64 len, u32 attr,
-			      struct fastrpc_map **ppmap, bool take_ref, int mflags)
+static int fastrpc_map_attach(struct fastrpc_user *fl, int fd, u64 len, u32 attr,
+			      struct fastrpc_map **ppmap, int mflags, bool extended)
 {
-	if (!fastrpc_map_lookup(fl, fd, ppmap, take_ref))
-		return 0;
+	if (extended) {
+		struct fastrpc_session_ctx **ext_cb;
+		int i, count, err = -ENODEV;
+		unsigned long lock_flags;
 
-	return fastrpc_map_attach(fl, fd, len, attr, ppmap, mflags);
+		spin_lock_irqsave(&fl->cctx->lock, lock_flags);
+		count = fl->cctx->ext_cb_count;
+		ext_cb = fl->cctx->ext_cb;
+		spin_unlock_irqrestore(&fl->cctx->lock, lock_flags);
+
+		if (!count) {
+			dev_err(fl->sctx->dev, "no extended context bank found\n");
+			return -ENODEV;
+		}
+
+		for (i = 0; i < count; i++) {
+			bool valid;
+
+			/* Skip CBs whose device was torn down by fastrpc_cb_remove() */
+			spin_lock_irqsave(&fl->cctx->lock, lock_flags);
+			valid = ext_cb[i]->valid;
+			spin_unlock_irqrestore(&fl->cctx->lock, lock_flags);
+			if (!valid)
+				continue;
+
+			err = fastrpc_map_attach_to_dev(fl, fd, len, attr, ext_cb[i],
+							ppmap, mflags, true);
+			if (err != -ENOMEM)
+				break;
+		}
+		return err;
+	}
+
+	return fastrpc_map_attach_to_dev(fl, fd, len, attr, fl->sctx, ppmap, mflags, false);
+}
+
+static int fastrpc_map_create(struct fastrpc_user *fl, int fd, u64 len, u32 attr,
+			      struct fastrpc_map **ppmap, bool take_ref, int mflags,
+			      bool extended)
+{
+	if (!fastrpc_map_lookup(fl, fd, ppmap, take_ref)) {
+		/*
+		 * Only reuse a cached map if it sits on the same kind of context
+		 * bank as requested, otherwise a regular-CB map could be returned
+		 * for an extended-CB request (or vice versa).
+		 */
+		if ((*ppmap)->extended == extended)
+			return 0;
+
+		/* Without take_ref the lookup did not take a reference to drop */
+		if (take_ref)
+			fastrpc_map_put(*ppmap);
+		*ppmap = NULL;
+	}
+
+	return fastrpc_map_attach(fl, fd, len, attr, ppmap, mflags, extended);
 }
 
 /*
@@ -1103,7 +1165,8 @@ static int fastrpc_create_maps(struct fastrpc_invoke_ctx *ctx)
 			mflags = FASTRPC_MAP_DMA_HANDLE;
 
 		err = fastrpc_map_create(ctx->fl, ctx->args[i].fd, ctx->args[i].length,
-					 ctx->args[i].attr, &ctx->maps[i], take_ref, mflags);
+					 ctx->args[i].attr, &ctx->maps[i], take_ref, mflags,
+					 false);
 		if (err) {
 			dev_err(dev, "Error Creating map %d\n", err);
 			return -EINVAL;
@@ -1749,7 +1812,7 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	fl->pd = USER_PD;
 
 	if (init.filelen && init.filefd) {
-		err = fastrpc_map_create(fl, init.filefd, init.filelen, 0, &map, true, 0);
+		err = fastrpc_map_create(fl, init.filefd, init.filelen, 0, &map, true, 0, false);
 		if (err)
 			goto err;
 	}
@@ -2391,7 +2454,8 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 		return -EFAULT;
 
 	/* create SMMU mapping */
-	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map, true, 0);
+	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map, true, 0,
+				 IS_EXTENDED_MAP_FLAG(req.flags));
 	if (err) {
 		dev_err(dev, "failed to map buffer, fd = %d\n", req.fd);
 		return err;
