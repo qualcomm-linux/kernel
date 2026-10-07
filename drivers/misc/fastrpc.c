@@ -115,6 +115,11 @@
 #define FASTRPC_DSP_COMPUTE_LITE	(2)
 #define FASTRPC_DSP_AUDIO		(3)
 
+/* Check if the given flag is used for extended UDMA mapping */
+#define IS_EXTENDED_MAP_FLAG(flag) \
+	((flag) == FASTRPC_MAP_FD_EXTENDED || \
+	 (flag) == FASTRPC_MAP_FD_DELAYED_EXTENDED)
+
 /* Retrives number of input buffers from the scalars parameter */
 #define REMOTE_SCALARS_INBUFS(sc)	(((sc) >> 16) & 0x0ff)
 
@@ -556,7 +561,7 @@ static void fastrpc_free_map(struct kref *ref)
 			err = qcom_scm_assign_mem(map->dma_addr, map->len,
 				&src_perms, &perm, 1);
 			if (err) {
-				dev_err(fastrpc_fl_dev(map->fl),
+				dev_err(map->attach->dev,
 					"Failed to assign memory dma_addr %pad size 0x%llx err %d\n",
 					&map->dma_addr, map->len, err);
 				return;
@@ -1121,6 +1126,34 @@ static const struct dma_buf_ops fastrpc_dma_buf_ops = {
 	.release = fastrpc_release,
 };
 
+/*
+ * Walk the CBs that may serve a mapping with @mflags. @pos is the cursor and
+ * starts at 0.
+ *
+ * An extended mapping may go through any of the extended CBs, in index order,
+ * whatever the CB of the file. Any other mapping goes through the CBs of the
+ * file, as fastrpc_fl_next_cb() walks them.
+ *
+ * Returns NULL when there is no further candidate.
+ */
+static struct fastrpc_session_ctx *fastrpc_map_next_cb(struct fastrpc_user *fl,
+						       int mflags, unsigned int *pos)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_session_ctx *sess = NULL;
+	unsigned long flags;
+
+	if (!IS_EXTENDED_MAP_FLAG(mflags))
+		return fastrpc_fl_next_cb(fl, pos);
+
+	spin_lock_irqsave(&cctx->lock, flags);
+	if (*pos < cctx->ext_cb_count)
+		sess = cctx->ext_cb[(*pos)++];
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	return sess;
+}
+
 static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 			      u64 len, u32 attr, struct fastrpc_map **ppmap, int mflags)
 {
@@ -1130,6 +1163,11 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	struct scatterlist *sgl = NULL;
 	unsigned int pos = 0;
 	int err = -EINVAL, sgl_index = 0;
+
+	if (IS_EXTENDED_MAP_FLAG(mflags) && !READ_ONCE(fl->cctx->ext_cb_count)) {
+		dev_err(fastrpc_fl_dev(fl), "no extended context bank found\n");
+		return -ENODEV;
+	}
 
 	map = kzalloc_obj(*map);
 	if (!map)
@@ -1148,12 +1186,14 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	}
 
 	/*
-	 * Map through the file's CB. A file on the pooled session may have
-	 * several candidate CBs: if one has no room (-ENOMEM) the next pooled
-	 * CB is tried, and when none can place the buffer the request fails
-	 * with -ENOSPC.
+	 * Map through the file's CB, or through an extended CB when the request
+	 * asks for one. A file on the pooled session, or an extended request,
+	 * may have several candidate CBs: if one has no room (-ENOMEM) the next
+	 * is tried. When none can place the buffer the request fails with
+	 * -ENOSPC for a file on the pooled session, or -ENOMEM for an extended
+	 * request.
 	 */
-	while ((sess = fastrpc_fl_next_cb(fl, &pos))) {
+	while ((sess = fastrpc_map_next_cb(fl, mflags, &pos))) {
 		map->attach = dma_buf_attach(map->buf, sess->dev);
 		/*
 		 * A failed attach says nothing about room in this CB, so it ends
@@ -1177,7 +1217,8 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	}
 
 	if (!sess) {
-		if (err == -ENOMEM && fastrpc_fl_pooled(fl))
+		if (err == -ENOMEM && !IS_EXTENDED_MAP_FLAG(mflags) &&
+		    fastrpc_fl_pooled(fl))
 			err = -ENOSPC;
 		goto attach_err;
 	}
@@ -1239,8 +1280,18 @@ get_err:
 static int fastrpc_map_create(struct fastrpc_user *fl, int fd, u64 len, u32 attr,
 			      struct fastrpc_map **ppmap, bool take_ref, int mflags)
 {
-	if (!fastrpc_map_lookup(fl, fd, ppmap, take_ref))
-		return 0;
+	if (!fastrpc_map_lookup(fl, fd, ppmap, take_ref)) {
+		/*
+		 * Only whether the map sits on an extended context bank has to
+		 * match; other flags (e.g. FASTRPC_MAP_DMA_HANDLE) are tracked
+		 * separately and must not invalidate a cached map.
+		 */
+		if (IS_EXTENDED_MAP_FLAG((*ppmap)->flags) == IS_EXTENDED_MAP_FLAG(mflags))
+			return 0;
+		if (take_ref)
+			fastrpc_map_put(*ppmap);
+		*ppmap = NULL;
+	}
 
 	return fastrpc_map_attach(fl, fd, len, attr, ppmap, mflags);
 }
@@ -2939,7 +2990,7 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 		return -EFAULT;
 
 	/* create SMMU mapping */
-	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map, true, 0);
+	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map, true, req.flags);
 	if (err) {
 		dev_err(dev, "failed to map buffer, fd = %d\n", req.fd);
 		return err;
