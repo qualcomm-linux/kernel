@@ -21,6 +21,7 @@ struct msm_dp {
 	bool audio_enabled;
 	u32 active_stream_mask;
 	bool mst_active;
+	bool mst_fec;
 	bool link_ready;
 	unsigned int connector_type;
 	bool is_edp;

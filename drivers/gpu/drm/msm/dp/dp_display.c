@@ -775,6 +775,7 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 		return -ENOTCONN;
 
 	/* Serialized by modeset lock or mst_lock. */
+	dp->ctrl->mst_fec = msm_dp_display->mst_active && msm_dp_display->mst_fec;
 	if (msm_dp_display->link_ready)
 		return 0;
 
@@ -885,6 +886,7 @@ static int msm_dp_display_disable(struct msm_dp_display_private *dp,
 	msm_dp_display->active_stream_mask &= ~BIT(msm_dp_panel->stream_id);
 
 	msm_dp_panel_disable_vsc_sdp(msm_dp_panel);
+	msm_dp_ctrl_stop_dsc(dp->ctrl, msm_dp_panel);
 
 	msm_dp_ctrl_off_pixel_clk(dp->ctrl, msm_dp_panel->stream_id);
 
@@ -1977,6 +1979,7 @@ int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
 {
 	int rc;
 	struct msm_dp_display_private *dp;
+	struct drm_connector *connector = msm_dp_panel->connector;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
@@ -1986,6 +1989,8 @@ int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
 	rc = msm_dp_display_enable(dp, msm_dp_panel, slots);
 	if (rc) {
 		DRM_ERROR("DP display enable failed, rc=%d\n", rc);
+		drm_connector_set_link_status_property(connector, DRM_MODE_LINK_STATUS_BAD);
+		msm_dp_display_unprepare(msm_dp_display);
 		return rc;
 	}
 
