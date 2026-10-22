@@ -68,7 +68,7 @@
 		pinctrl-0 = <&rgmii_phy1_pwr_default>;
 		pinctrl-names = "default";
 	};
-	sound {
+	sound: sound {
 		compatible = "qcom,shikra-iqs-sndcard";
 		model = "shikra-iqs-evk";
 
