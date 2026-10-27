@@ -163,6 +163,9 @@ struct notification_limit {
  *		      regulator_active_discharge values are used for
  *		      initialisation.
  * @enable_time: Turn-on time of the rails (unit: microseconds)
+ * @off_on_delay: Guard time (in uS), before re-enabling a regulator.  Takes
+ *		  precedence over the regulator_desc field of the same name
+ *		  when non-zero.
  * @uv_less_critical_window_ms: Specifies the time window (in milliseconds)
  *                              following a critical under-voltage (UV) event
  *                              during which less critical actions can be
@@ -222,6 +225,7 @@ struct regulation_constraints {
 	unsigned int settling_time_up;
 	unsigned int settling_time_down;
 	unsigned int enable_time;
+	unsigned int off_on_delay;
 	unsigned int uv_less_critical_window_ms;
 
 	unsigned int active_discharge;
