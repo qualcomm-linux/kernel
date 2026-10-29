@@ -327,7 +327,7 @@
 		interrupts = <GIC_PPI 7 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
-	psci {
+	psci: psci {
 		compatible = "arm,psci-1.0";
 		method = "smc";
 
@@ -394,11 +394,6 @@
 		system_pd: power-domain-system {
 			#power-domain-cells = <0>;
 			domain-idle-states = <&cluster_sleep_apss_rsc_pc>;
-		};
-
-		reboot-mode {
-			mode-bootloader = <0x10001 0x2>;
-			mode-edl = <0 0x1>;
 		};
 	};
 
