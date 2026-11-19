@@ -7,6 +7,8 @@
 
 #include "dp_display.h"
 
+struct drm_dp_mst_topology_mgr;
+
 int msm_dp_mst_mgr_init(struct msm_dp *dp_display, struct msm_dp_link *link,
 			 u32 max_streams, struct drm_dp_aux *drm_aux);
 void msm_dp_mst_mgr_destroy(struct msm_dp *dp_display);
@@ -14,5 +16,6 @@ int msm_dp_mst_attach_encoder(struct msm_dp *dp_display, unsigned int stream_id,
 			      struct drm_encoder *encoder);
 int msm_dp_mst_display_set_mgr_state(struct msm_dp *dp_display, bool state);
 void msm_dp_mst_display_hpd_irq(struct msm_dp *dp_display);
+struct drm_dp_mst_topology_mgr *msm_dp_mst_get_mgr(struct msm_dp *dp_display);
 
 #endif /* _DP_MST_DRM_H_ */

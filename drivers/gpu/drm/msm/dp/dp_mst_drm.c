@@ -677,3 +677,10 @@ void msm_dp_mst_mgr_destroy(struct msm_dp *dp_display)
 	dp_display->msm_dp_mst = NULL;
 	kfree(mst);
 }
+
+struct drm_dp_mst_topology_mgr *msm_dp_mst_get_mgr(struct msm_dp *dp_display)
+{
+	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
+
+	return mst ? &mst->mst_mgr : NULL;
+}
