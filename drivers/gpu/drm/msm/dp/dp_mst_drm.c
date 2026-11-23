@@ -506,49 +506,47 @@ void msm_dp_mst_display_hpd_irq(struct msm_dp *dp_display)
 static struct drm_encoder *
 msm_dp_mst_atomic_best_encoder(struct drm_connector *connector, struct drm_atomic_commit *state)
 {
-	struct msm_dp_mst_connector *mst_conn = to_dp_mst_connector(connector);
-	struct msm_dp_mst *mst = mst_conn->dp_mst;
-	struct drm_connector_state *conn_state;
-	struct drm_connector *iter;
+	struct msm_dp_mst *mst = to_dp_mst_connector(connector)->dp_mst;
 	struct drm_connector_list_iter conn_iter;
-	u32 stream_mask = 0;
-	u32 i;
+	struct drm_encoder *enc = NULL;
+	struct drm_connector *iter;
+	unsigned long used = 0;
+	int pass, stream;
 
-	conn_state = drm_atomic_get_new_connector_state(state, connector);
-	if (!conn_state)
-		return NULL;
+	/*
+	 * Must not write the connector state: the core calls this twice and
+	 * relies on seeing the encoder change to run steal_encoder().
+	 *
+	 * Pass 0: connectors that stay enabled keep their stream.
+	 * Pass 1: newly enabled connectors take the lowest free stream.
+	 */
+	for (pass = 0; pass < 2 && !enc; pass++) {
+		drm_connector_list_iter_begin(connector->dev, &conn_iter);
+		drm_for_each_connector_iter(iter, &conn_iter) {
+			struct drm_connector_state *cs =
+				drm_atomic_get_new_connector_state(state, iter) ?: iter->state;
+			struct drm_encoder *owned = iter->state->best_encoder;
 
-	if (conn_state->best_encoder)
-		return conn_state->best_encoder;
+			if (iter->funcs != &msm_dp_drm_mst_connector_funcs ||
+			    to_dp_mst_connector(iter)->dp_mst != mst ||
+			    !cs->crtc || !!owned == pass)
+				continue;
 
-	drm_connector_list_iter_begin(connector->dev, &conn_iter);
-	drm_for_each_connector_iter(iter, &conn_iter) {
-		struct drm_connector_state *peer_state;
-		int stream_id;
+			stream = owned ? msm_dp_mst_encoder_stream_id(mst, owned) :
+					 find_first_zero_bit(&used, mst->max_streams);
+			if (stream < 0 || stream >= mst->max_streams)
+				continue;
 
-		if (iter == connector ||
-		    iter->funcs != &msm_dp_drm_mst_connector_funcs ||
-		    to_dp_mst_connector(iter)->dp_mst != mst)
-			continue;
-
-		peer_state = drm_atomic_get_new_connector_state(state, iter) ?: iter->state;
-		if (!peer_state || !peer_state->crtc || !peer_state->best_encoder)
-			continue;
-
-		stream_id = msm_dp_mst_encoder_stream_id(mst, peer_state->best_encoder);
-		if (stream_id >= 0 && stream_id < mst->max_streams)
-			stream_mask |= BIT(stream_id);
-	}
-	drm_connector_list_iter_end(&conn_iter);
-
-	for (i = 0; i < mst->max_streams; i++) {
-		if (!(stream_mask & BIT(i))) {
-			conn_state->best_encoder = mst->mst_encoders[i].enc;
-			return mst->mst_encoders[i].enc;
+			__set_bit(stream, &used);
+			if (iter == connector) {
+				enc = mst->mst_encoders[stream].enc;
+				break;
+			}
 		}
+		drm_connector_list_iter_end(&conn_iter);
 	}
 
-	return NULL;
+	return enc;
 }
 
 /* DRM MST callbacks */
