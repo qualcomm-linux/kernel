@@ -684,3 +684,18 @@ struct drm_dp_mst_topology_mgr *msm_dp_mst_get_mgr(struct msm_dp *dp_display)
 
 	return mst ? &mst->mst_mgr : NULL;
 }
+
+int msm_dp_mst_atomic_check(struct drm_atomic_commit *state)
+{
+	return drm_dp_mst_atomic_check(state);
+}
+
+void msm_dp_mst_atomic_wait_for_dependencies(struct drm_atomic_commit *state)
+{
+	drm_dp_mst_atomic_wait_for_dependencies(state);
+}
+
+int msm_dp_mst_atomic_setup_commit(struct drm_atomic_commit *state)
+{
+	return drm_dp_mst_atomic_setup_commit(state);
+}
