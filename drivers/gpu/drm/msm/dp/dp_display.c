@@ -331,7 +331,7 @@ static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
 	if (rc)
 		goto end;
 
-	if (msm_dp_ctrl_get_stream_cnt(dp->ctrl) > 1)
+	if (msm_dp_mst_get_max_streams(&dp->msm_dp_display) > 1)
 		mst_mode = drm_dp_read_mst_cap(dp->aux, dp->panel->dpcd);
 
 	if (mst_mode != DRM_DP_MST) {
