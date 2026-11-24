@@ -1384,14 +1384,13 @@ int msm_dp_get_mst_max_stream(struct msm_dp *msm_dp_display)
 	return msm_dp_ctrl_get_stream_cnt(dp->ctrl);
 }
 
-int msm_dp_mst_register(struct msm_dp *msm_dp_display)
+int msm_dp_mst_register(struct msm_dp *msm_dp_display, unsigned int max_streams)
 {
 	struct msm_dp_display_private *dp;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
-	return msm_dp_mst_mgr_init(msm_dp_display, dp->link,
-				   msm_dp_ctrl_get_stream_cnt(dp->ctrl), dp->aux);
+	return msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
 }
 
 void msm_dp_mst_unregister(struct msm_dp *msm_dp_display)

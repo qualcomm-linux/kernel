@@ -676,6 +676,17 @@ void msm_dp_mst_mgr_destroy(struct msm_dp *dp_display)
 	kfree(mst);
 }
 
+/*
+ * Number of streams driven by the MST manager for this KMS bind.
+ * 1 means the link is SST-only (MST not registered).
+ */
+unsigned int msm_dp_mst_get_max_streams(struct msm_dp *dp_display)
+{
+	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
+
+	return mst ? mst->max_streams : 1;
+}
+
 struct drm_dp_mst_topology_mgr *msm_dp_mst_get_mgr(struct msm_dp *dp_display)
 {
 	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
