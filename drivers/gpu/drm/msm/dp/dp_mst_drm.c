@@ -408,7 +408,7 @@ int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 	if (!conn_state->crtc)
 		return 0;
 
-	if (!drm_atomic_crtc_needs_modeset(crtc_state) || !crtc_state->active)
+	if (!drm_atomic_crtc_needs_modeset(crtc_state) || !crtc_state->enable)
 		return 0;
 
 	mst_state = drm_atomic_get_mst_topology_state(crtc_state->state, &mst->mst_mgr);
