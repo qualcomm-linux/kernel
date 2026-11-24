@@ -1086,7 +1086,7 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
 	}
 
 	/* Mark SST connector as disconnected in DP boot-up case */
-	if (msm_dp_ctrl_get_stream_cnt(priv->ctrl) > 1 &&
+	if (msm_dp_mst_get_max_streams(&priv->msm_dp_display) > 1 &&
 	    drm_dp_read_mst_cap(priv->aux, dpcd) == DRM_DP_MST)
 		status = connector_status_disconnected;
 
