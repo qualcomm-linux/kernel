@@ -373,6 +373,28 @@ void msm_dp_mst_stream_disable(struct drm_encoder *encoder,
 	drm_dp_check_act_status(&mst->mst_mgr);
 }
 
+static bool msm_dp_mst_link_needed(struct msm_dp_mst *mst,
+				   struct drm_atomic_commit *state)
+{
+	struct drm_connector_state *conn_state;
+	struct drm_crtc_state *crtc_state;
+	struct drm_connector *connector;
+	int i;
+
+	for_each_new_connector_in_state(state, connector, conn_state, i) {
+		if (connector->funcs != &msm_dp_drm_mst_connector_funcs ||
+		    to_dp_mst_connector(connector)->dp_mst != mst ||
+		    !conn_state->crtc)
+			continue;
+
+		crtc_state = drm_atomic_get_new_crtc_state(state, conn_state->crtc);
+		if (crtc_state && crtc_state->active)
+			return true;
+	}
+
+	return false;
+}
+
 void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 				    struct drm_atomic_commit *state)
 {
@@ -385,7 +407,8 @@ void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 
 	msm_dp_display_atomic_post_disable_helper(mst->msm_dp, panel);
 
-	msm_dp_display_unprepare(mst->msm_dp);
+	if (!msm_dp_mst_link_needed(mst, state))
+		msm_dp_display_unprepare(mst->msm_dp);
 
 	panel->connector = NULL;
 
