@@ -385,8 +385,7 @@ void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 
 	msm_dp_display_atomic_post_disable_helper(mst->msm_dp, panel);
 
-	if (!mst->msm_dp->mst_active)
-		msm_dp_display_unprepare(mst->msm_dp);
+	msm_dp_display_unprepare(mst->msm_dp);
 
 	panel->connector = NULL;
 
