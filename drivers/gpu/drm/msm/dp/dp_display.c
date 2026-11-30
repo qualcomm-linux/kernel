@@ -1759,7 +1759,7 @@ void msm_dp_display_unprepare(struct msm_dp *msm_dp_display)
 
 	msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
 
-	if (dp->link->sink_count == 0)
+	if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
 		/* re-init the PHY so that we can listen to Dongle disconnect */
 		msm_dp_ctrl_reinit_phy(dp->ctrl);
 	else
