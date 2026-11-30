@@ -15,6 +15,8 @@ void msm_dp_mst_mgr_destroy(struct msm_dp *dp_display);
 int msm_dp_mst_attach_encoder(struct msm_dp *dp_display, unsigned int stream_id,
 			      struct drm_encoder *encoder);
 int msm_dp_mst_display_set_mgr_state(struct msm_dp *dp_display, bool state);
+void msm_dp_mst_suspend(struct msm_dp *dp_display);
+int msm_dp_mst_resume(struct msm_dp *dp_display);
 void msm_dp_mst_display_hpd_irq(struct msm_dp *dp_display);
 unsigned int msm_dp_mst_get_max_streams(struct msm_dp *dp_display);
 struct drm_dp_mst_topology_mgr *msm_dp_mst_get_mgr(struct msm_dp *dp_display);
