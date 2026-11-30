@@ -1530,8 +1530,8 @@
 		csi-vdd-0p9-supply = <&vreg_l1f1>;
 		rgltr-cntrl-support;
 		rgltr-enable-sync = <1>;
-		rgltr-min-voltage = <1200000 832000>;
-		rgltr-max-voltage = <1200000 832000>;
+		rgltr-min-voltage = <1200000 904000>;
+		rgltr-max-voltage = <1200000 904000>;
 		rgltr-load-current = <58900 147000>;
 		shared-clks = <1 0 0 0>;
 		clocks = <&camcc CAM_CC_CPHY_RX_CLK_SRC>,
@@ -1584,8 +1584,8 @@
 		csi-vdd-0p9-supply = <&vreg_l1f1>;
 		rgltr-cntrl-support;
 		rgltr-enable-sync = <1>;
-		rgltr-min-voltage = <1200000 832000>;
-		rgltr-max-voltage = <1200000 832000>;
+		rgltr-min-voltage = <1200000 904000>;
+		rgltr-max-voltage = <1200000 904000>;
 		rgltr-load-current = <58900 147000>;
 		shared-clks = <1 0 0 0>;
 		clocks = <&camcc CAM_CC_CPHY_RX_CLK_SRC>,
@@ -1638,8 +1638,8 @@
 		csi-vdd-0p9-supply = <&vreg_l1f1>;
 		rgltr-cntrl-support;
 		rgltr-enable-sync = <1>;
-		rgltr-min-voltage = <1200000 832000>;
-		rgltr-max-voltage = <1200000 832000>;
+		rgltr-min-voltage = <1200000 904000>;
+		rgltr-max-voltage = <1200000 904000>;
 		rgltr-load-current = <58900 147000>;
 		shared-clks = <1 0 0 0>;
 		clocks = <&camcc CAM_CC_CPHY_RX_CLK_SRC>,
