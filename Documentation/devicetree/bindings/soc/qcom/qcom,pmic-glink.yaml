@@ -79,6 +79,27 @@ properties:
       - const: charge_limit_end
       - const: charge_limit_delta
 
+  qcom,battmgr-interfaces:
+    $ref: /schemas/types.yaml#/definitions/string-array
+    minItems: 1
+    maxItems: 4
+    items:
+      enum:
+        - ac
+        - battery
+        - usb
+        - wireless
+    description:
+      List of the power-supply interfaces that are actually implemented on
+      this board and should be registered by the battery manager driver.
+      When absent, all interfaces (ac, battery, usb, wireless) are
+      registered, matching the firmware's generic default. This is intended
+      for boards where the pmic-glink firmware exposes interfaces that have
+      no corresponding hardware (e.g. a 12V DC-adapter desktop board with no
+      battery or wireless charging coil), which would otherwise cause
+      userspace to see bogus power supplies and, in the battery case,
+      incorrectly trigger battery power-saving behavior.
+
   allow-set-time:
     $ref: /schemas/types.yaml#/definitions/flag
     description:
