@@ -13,6 +13,7 @@
 #include <linux/mutex.h>
 #include <linux/property.h>
 #include <linux/slab.h>
+#include <linux/usb/typec_altmode.h>
 
 #include "class.h"
 #include "mux.h"
@@ -390,9 +391,31 @@ void typec_mux_put(struct typec_mux *mux)
 }
 EXPORT_SYMBOL_GPL(typec_mux_put);
 
+static int typec_mux_dev_set(struct typec_mux_dev *mux_dev,
+			     struct typec_mux_state *state, bool keep_altmode)
+{
+	int ret;
+
+	guard(mutex)(&mux_dev->lock);
+
+	if (keep_altmode && mux_dev->altmode_active) {
+		dev_dbg(&mux_dev->dev, "alternate mode active, keeping it\n");
+		return 0;
+	}
+
+	ret = mux_dev->set(mux_dev, state);
+	if (ret == -EOPNOTSUPP)
+		return 0;
+	if (ret)
+		return ret;
+
+	mux_dev->altmode_active = state->alt && state->mode >= TYPEC_STATE_MODAL;
+
+	return 0;
+}
+
 int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
 {
-	struct typec_mux_dev *mux_dev;
 	unsigned int i;
 	int ret;
 
@@ -400,10 +423,8 @@ int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
 		return 0;
 
 	for (i = 0; i < mux->num_mux_devs; i++) {
-		mux_dev = mux->mux_devs[i];
-
-		ret = mux_dev->set(mux_dev, state);
-		if (ret && ret != -EOPNOTSUPP)
+		ret = typec_mux_dev_set(mux->mux_devs[i], state, false);
+		if (ret)
 			return ret;
 	}
 
@@ -411,9 +432,44 @@ int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
 }
 EXPORT_SYMBOL_GPL(typec_mux_set);
 
+/**
+ * typec_mux_set_unless_altmode - Set a multiplexer state, keeping alternate modes
+ * @mux: USB Type-C Connector Multiplexer/DeMultiplexer
+ * @state: Multiplexer state
+ *
+ * Like typec_mux_set(), but a multiplexer device that is currently in an
+ * alternate mode is left untouched. The check and the update are done under
+ * the device's lock, so a concurrent alternate mode entry is never overridden,
+ * whichever driver performs it.
+ *
+ * Returns 0 on success, or a negative error code from the multiplexer.
+ */
+int typec_mux_set_unless_altmode(struct typec_mux *mux,
+				 struct typec_mux_state *state)
+{
+	unsigned int i;
+	int ret;
+
+	if (IS_ERR_OR_NULL(mux))
+		return 0;
+
+	for (i = 0; i < mux->num_mux_devs; i++) {
+		ret = typec_mux_dev_set(mux->mux_devs[i], state, true);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(typec_mux_set_unless_altmode);
+
 static void typec_mux_release(struct device *dev)
 {
-	kfree(to_typec_mux_dev(dev));
+	struct typec_mux_dev *mux_dev = to_typec_mux_dev(dev);
+
+	mutex_destroy(&mux_dev->lock);
+	lockdep_unregister_key(&mux_dev->lock_key);
+	kfree(mux_dev);
 }
 
 const struct device_type typec_mux_dev_type = {
@@ -445,6 +501,8 @@ typec_mux_register(struct device *parent, const struct typec_mux_desc *desc)
 		return ERR_PTR(-ENOMEM);
 
 	mux_dev->set = desc->set;
+	lockdep_register_key(&mux_dev->lock_key);
+	__mutex_init(&mux_dev->lock, "typec_mux_dev->lock", &mux_dev->lock_key);
 
 	device_initialize(&mux_dev->dev);
 	mux_dev->dev.parent = parent;
