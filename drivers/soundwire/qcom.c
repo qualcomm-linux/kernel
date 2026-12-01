@@ -2387,11 +2387,16 @@ static int swrm_suspend(struct device *dev)
 	if (pm_runtime_status_suspended(dev))
 		return 0;
 
-	scoped_guard(mutex, &ctrl->bus.bus_lock)
-		stream_set_up = !list_empty(&ctrl->bus.m_rt_list);
+	if (ctrl->is_lane_provider) {
+		if (!ctrl->lane_consumer || !ctrl->lane_consumer->sleep_forced)
+			return 0;
+	} else {
+		scoped_guard(mutex, &ctrl->bus.bus_lock)
+			stream_set_up = !list_empty(&ctrl->bus.m_rt_list);
 
-	if (ctrl->clock_stop_not_supported || stream_set_up)
-		return 0;
+		if (ctrl->clock_stop_not_supported || stream_set_up)
+			return 0;
+	}
 
 	ret = pm_runtime_force_suspend(dev);
 	if (ret)
