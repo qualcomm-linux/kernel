@@ -185,6 +185,7 @@ struct qcom_pas {
  * @lock:	protects @members and @root
  * @members:	list of struct qcom_pas, linked via cluster_node
  * @root:	the member owning the resources shared across the cluster
+ * @root_booted: signaled once @root has started, cleared when it goes down
  * @refcount:	number of members currently attached to this cluster
  *
  * PAS instances whose descriptors reference the same qcom_pas_cluster_desc
@@ -197,9 +198,21 @@ struct qcom_pas_cluster {
 	struct mutex lock;
 	struct list_head members;
 	struct qcom_pas *root;
+	struct completion root_booted;
 
 	int refcount;
 };
+
+/*
+ * How long a dependent member waits for its root to finish booting before
+ * giving up. This has to outlast a whole root boot, which may spend up to 5 s
+ * in qcom_q6v5_wait_for_start() alone, whether the two are cold booting
+ * together or the root is being restarted after a crash. A dependent that
+ * gives up early from crash recovery stays offline, as rproc_boot_recovery()
+ * does not release its rproc power reference on failure, making any later
+ * rproc_boot() a no-op.
+ */
+#define QCOM_PAS_CLUSTER_ROOT_BOOT_TIMEOUT	(10 * HZ)
 
 static LIST_HEAD(qcom_pas_cluster_list);
 static DEFINE_MUTEX(qcom_pas_cluster_list_lock);
@@ -225,6 +238,7 @@ qcom_pas_cluster_get(const struct qcom_pas_cluster_desc *desc)
 	cluster->desc = desc;
 	mutex_init(&cluster->lock);
 	INIT_LIST_HEAD(&cluster->members);
+	init_completion(&cluster->root_booted);
 	cluster->refcount = 1;
 	list_add_tail(&cluster->list, &qcom_pas_cluster_list);
 
@@ -289,6 +303,62 @@ static void qcom_pas_cluster_exit(struct qcom_pas *pas)
 
 	qcom_pas_cluster_put(cluster);
 	pas->cluster = NULL;
+}
+
+/**
+ * qcom_pas_cluster_wait_for_root() - gate a dependent member's boot on its root
+ * @pas:	the non-root cluster member being started
+ *
+ * The cluster root owns the resources its siblings need, and initializes them
+ * as part of its own boot, so a dependent member can only be started once the
+ * root is up.
+ *
+ * Return: 0 if the root is up, negative errno otherwise.
+ */
+static int qcom_pas_cluster_wait_for_root(struct qcom_pas *pas)
+{
+	struct qcom_pas_cluster *cluster = pas->cluster;
+	struct rproc *root;
+
+	/*
+	 * The root's PAS instance has not necessarily bound yet, and may have
+	 * unbound again. Without it there is nothing to sequence this member's
+	 * boot against, so fail rather than boot into a DSP whose shared
+	 * resources were never initialized.
+	 *
+	 * Note that nothing refcounts members across unbind, so a root freed
+	 * under a concurrent sibling boot remains unhandled.
+	 */
+	scoped_guard(mutex, &cluster->lock)
+		root = cluster->root ? cluster->root->rproc : NULL;
+
+	if (!root) {
+		dev_err(pas->dev, "cluster root not bound\n");
+		return -ENODEV;
+	}
+
+	if (root->state == RPROC_RUNNING || root->state == RPROC_ATTACHED)
+		return 0;
+
+	if (!wait_for_completion_timeout(&cluster->root_booted,
+					 QCOM_PAS_CLUSTER_ROOT_BOOT_TIMEOUT)) {
+		dev_err(pas->dev, "cluster root not started\n");
+		return -ENODEV;
+	}
+
+	/*
+	 * The completion is only re-armed once the root's own qcom_pas_stop()
+	 * runs, so a root that has crashed but not been stopped yet still
+	 * leaves it signaled. Don't trust it then. Any other state is fine:
+	 * the root signals this from inside ops->start, before the core moves
+	 * it to RPROC_RUNNING.
+	 */
+	if (root->state == RPROC_CRASHED) {
+		dev_err(pas->dev, "cluster root crashed\n");
+		return -ENODEV;
+	}
+
+	return 0;
 }
 
 static void qcom_pas_segment_dump(struct rproc *rproc,
@@ -458,6 +528,12 @@ static int qcom_pas_start(struct rproc *rproc)
 	struct qcom_pas *pas = rproc->priv;
 	int ret;
 
+	if (pas->cluster && !pas->is_cluster_root) {
+		ret = qcom_pas_cluster_wait_for_root(pas);
+		if (ret)
+			return ret;
+	}
+
 	ret = qcom_q6v5_prepare(&pas->q6v5);
 	if (ret)
 		return ret;
@@ -528,6 +604,9 @@ static int qcom_pas_start(struct rproc *rproc)
 	if (pas->dtb_pas_id)
 		qcom_pas_metadata_release(pas->dtb_pas_ctx);
 
+	if (pas->cluster && pas->is_cluster_root)
+		complete_all(&pas->cluster->root_booted);
+
 	/* firmware is used to pass reference from qcom_pas_start(), drop it now */
 	pas->firmware = NULL;
 
@@ -583,6 +662,11 @@ static int qcom_pas_stop(struct rproc *rproc)
 	int handover;
 	int dtb_ret;
 	int ret;
+
+	if (pas->cluster && pas->is_cluster_root) {
+		scoped_guard(mutex, &pas->cluster->lock)
+			reinit_completion(&pas->cluster->root_booted);
+	}
 
 	ret = qcom_q6v5_request_stop(&pas->q6v5, pas->sysmon);
 	if (ret == -ETIMEDOUT)
@@ -718,6 +802,9 @@ static int qcom_pas_attach(struct rproc *rproc)
 		dev_err(pas->dev, "Subsystem has crashed before driver probe\n");
 		qcom_q6v5_report_fatal(&pas->q6v5);
 	}
+
+	if (pas->cluster && pas->is_cluster_root)
+		complete_all(&pas->cluster->root_booted);
 
 	return 0;
 
