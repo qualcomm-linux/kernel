@@ -160,7 +160,7 @@ static enum drm_mode_status msm_dp_mst_connector_mode_valid(struct drm_connector
 	int required_pbn;
 
 	if (drm_connector_is_unregistered(connector))
-		return 0;
+		return MODE_ERROR;
 
 	mst_conn = to_dp_mst_connector(connector);
 	mst_port = mst_conn->mst_port;
@@ -307,15 +307,13 @@ void msm_dp_mst_stream_enable(struct drm_encoder *encoder,
 	}
 
 	rc = msm_dp_display_prepare_link(dp_display);
-	if (rc) {
+	if (rc)
 		drm_err(dp_display->drm_dev,
 			"[MST] stream:%u prepare_link failed rc=%d\n", panel->stream_id, rc);
-		return;
-	}
 
 	drm_dp_mst_update_slots(mst_state, DP_CAP_ANSI_8B10B);
 
-	rc = drm_dp_add_payload_part1(&mst->mst_mgr, mst_state, payload);
+	rc |= drm_dp_add_payload_part1(&mst->mst_mgr, mst_state, payload);
 	if (rc)
 		return;
 
@@ -636,8 +634,6 @@ msm_dp_mst_add_connector(struct drm_dp_mst_topology_mgr *mgr,
 
 	drm_object_attach_property(&connector->base,
 				   dev->mode_config.path_property, 0);
-	drm_object_attach_property(&connector->base,
-				   dev->mode_config.tile_property, 0);
 	drm_connector_set_path_property(connector, pathprop);
 
 	drm_dbg_kms(dev, "[MST] add_connector done conn:%d max_streams:%u\n",

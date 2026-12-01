@@ -309,7 +309,10 @@ static void msm_dp_display_mst_enable(struct msm_dp_display_private *dp)
 	}
 
 	msm_dp->mst_active = true;
-	msm_dp_mst_display_set_mgr_state(msm_dp, true);
+
+	ret = msm_dp_mst_display_set_mgr_state(msm_dp, true);
+	if (ret < 0)
+		msm_dp->mst_active = false;
 }
 
 static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
@@ -630,6 +633,7 @@ struct msm_dp_panel *msm_dp_display_get_panel(struct msm_dp *msm_dp_display,
 	}
 
 	dp_panel->stream_id = stream_id;
+	dp_panel->hw_revision = dp->panel->hw_revision;
 
 	return dp_panel;
 }
