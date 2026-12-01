@@ -22,6 +22,7 @@
 #include <linux/slab.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <uapi/misc/fastrpc.h>
+#include <linux/iommu.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/bitfield.h>
 #include <linux/bits.h>
@@ -333,6 +334,8 @@ struct fastrpc_channel_ctx {
 	struct list_head invoke_interrupted_mmaps;
 	bool secure;
 	bool unsigned_support;
+	/* set when remoteproc has an IOMMU; use iommu_map instead of hyp_assign */
+	bool has_iommu;
 	bool poll_mode_supported;
 	/* Per-channel sequence counter; incremented on every context allocation */
 	atomic_t ctx_seq;
@@ -2560,8 +2563,63 @@ static const struct of_device_id fastrpc_poll_supported_machines[] __maybe_unuse
 	{},
 };
 
+static int fastrpc_remote_heap_map(struct device *rdev,
+				   struct device_node *rproc_node,
+				   struct fastrpc_buf *heap)
+{
+	struct platform_device *rproc_pdev;
+	struct iommu_domain *domain;
+	int ret;
+
+	rproc_pdev = of_find_device_by_node(rproc_node);
+	if (!rproc_pdev) {
+		dev_err(rdev, "failed to find remoteproc platform device\n");
+		return -ENODEV;
+	}
+
+	domain = iommu_get_domain_for_dev(&rproc_pdev->dev);
+	if (!domain) {
+		put_device(&rproc_pdev->dev);
+		dev_err(rdev, "no IOMMU domain for remoteproc\n");
+		return -ENODEV;
+	}
+
+	ret = iommu_map(domain, heap->dma_addr, heap->dma_addr, heap->size,
+			IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+	if (ret)
+		dev_err(rdev, "failed to map remote heap phys=0x%llx size=0x%llx err=%d\n",
+			heap->dma_addr, heap->size, ret);
+
+	put_device(&rproc_pdev->dev);
+	return ret;
+}
+
+static void fastrpc_remote_heap_unmap(struct rpmsg_device *rpdev,
+				      struct fastrpc_buf *heap)
+{
+	struct device_node *rproc_node;
+	struct platform_device *rproc_pdev;
+	struct iommu_domain *domain;
+
+	rproc_node = of_get_parent(of_get_parent(rpdev->dev.of_node));
+	if (!rproc_node)
+		return;
+
+	rproc_pdev = of_find_device_by_node(rproc_node);
+	of_node_put(rproc_node);
+	if (!rproc_pdev)
+		return;
+
+	domain = iommu_get_domain_for_dev(&rproc_pdev->dev);
+	if (domain)
+		iommu_unmap(domain, heap->dma_addr, heap->size);
+
+	put_device(&rproc_pdev->dev);
+}
+
 static int fastrpc_init_reserved_mem(struct fastrpc_channel_ctx *cctx,
-				     struct device *rdev, u32 domain_id)
+				     struct device *rdev, u32 domain_id,
+				     struct device_node *rproc_node)
 {
 	struct resource res;
 	u64 src_perms;
@@ -2587,11 +2645,30 @@ static int fastrpc_init_reserved_mem(struct fastrpc_channel_ctx *cctx,
 	 * userspace.
 	 */
 	if (domain_id == ADSP_DOMAIN_ID) {
-		cctx->remote_heap_addr = res.start;
-		cctx->remote_heap_size = resource_size(&res);
+		struct fastrpc_buf heap = {
+			.dma_addr = res.start,
+			.size = resource_size(&res),
+		};
+
+		cctx->remote_heap_addr = heap.dma_addr;
+		cctx->remote_heap_size = heap.size;
+
+		/*
+		 * If the remoteproc is behind an IOMMU, the heap is made
+		 * visible to the DSP through an identity mapping in its IOMMU
+		 * domain instead of being hyp_assigned to the DSP VMIDs.
+		 */
+		if (cctx->has_iommu) {
+			err = fastrpc_remote_heap_map(rdev, rproc_node, &heap);
+			if (err) {
+				cctx->remote_heap_addr = 0;
+				cctx->remote_heap_size = 0;
+				return err;
+			}
+		}
 	}
 
-	if (!cctx->vmcount)
+	if (cctx->has_iommu || !cctx->vmcount)
 		return 0;
 
 	src_perms = BIT(QCOM_SCM_VMID_HLOS);
@@ -2615,6 +2692,7 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 {
 	struct device *rdev = &rpdev->dev;
 	struct fastrpc_channel_ctx *data;
+	struct device_node *rproc_node;
 	int i, err, domain_id = -1, vmcount;
 	const char *domain;
 	bool secure_dsp;
@@ -2660,7 +2738,12 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 		}
 	}
 
-	err = fastrpc_init_reserved_mem(data, rdev, domain_id);
+	rproc_node = of_get_parent(of_get_parent(rdev->of_node));
+	if (rproc_node)
+		data->has_iommu = of_property_present(rproc_node, "iommus");
+
+	err = fastrpc_init_reserved_mem(data, rdev, domain_id, rproc_node);
+	of_node_put(rproc_node);
 	if (err)
 		goto err_free_data;
 
@@ -2781,24 +2864,33 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	list_for_each_entry_safe(buf, b, &cctx->invoke_interrupted_mmaps, node)
 		list_del(&buf->node);
 
-	if (cctx->remote_heap_size && cctx->vmcount) {
-		u64 src_perms = 0;
-		int err, i;
-		struct qcom_scm_vmperm dst_perms;
+	if (cctx->remote_heap_size) {
+		if (cctx->has_iommu) {
+			struct fastrpc_buf heap = {
+				.dma_addr = cctx->remote_heap_addr,
+				.size = cctx->remote_heap_size,
+			};
 
-		for (i = 0; i < cctx->vmcount; i++)
-			src_perms |= BIT(cctx->vmperms[i].vmid);
+			fastrpc_remote_heap_unmap(rpdev, &heap);
+		} else if (cctx->vmcount) {
+			u64 src_perms = 0;
+			int err, i;
+			struct qcom_scm_vmperm dst_perms;
 
-		dst_perms.vmid = QCOM_SCM_VMID_HLOS;
-		dst_perms.perm = QCOM_SCM_PERM_RWX;
+			for (i = 0; i < cctx->vmcount; i++)
+				src_perms |= BIT(cctx->vmperms[i].vmid);
 
-		err = qcom_scm_assign_mem(cctx->remote_heap_addr,
-					  cctx->remote_heap_size, &src_perms,
-					  &dst_perms, 1);
-		if (err)
-			dev_err(&rpdev->dev,
-				"Failed to assign memory back to HLOS: addr %pa size %#llx err %d\n",
-				&cctx->remote_heap_addr, cctx->remote_heap_size, err);
+			dst_perms.vmid = QCOM_SCM_VMID_HLOS;
+			dst_perms.perm = QCOM_SCM_PERM_RWX;
+
+			err = qcom_scm_assign_mem(cctx->remote_heap_addr,
+						  cctx->remote_heap_size, &src_perms,
+						  &dst_perms, 1);
+			if (err)
+				dev_err(&rpdev->dev,
+					"Failed to assign memory back to HLOS: addr %pa size %#llx err %d\n",
+					&cctx->remote_heap_addr, cctx->remote_heap_size, err);
+		}
 	}
 
 	fastrpc_cb_devices_destroy(rpdev);
