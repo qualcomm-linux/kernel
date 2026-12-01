@@ -69,6 +69,19 @@ struct msm_kms_funcs {
 	int (*check_mode_changed)(struct msm_kms *kms, struct drm_atomic_commit *state);
 
 	/**
+	 * Track dependencies on shared resources before swapping the atomic
+	 * state. The CRTC commit objects have already been allocated.
+	 */
+	int (*atomic_commit_setup)(struct msm_kms *kms, struct drm_atomic_commit *state);
+
+	/**
+	 * Return whether this update may defer its flush until the pending
+	 * timer runs. Resource changes that require hardware completion before
+	 * another commit can reuse them must not defer the flush.
+	 */
+	bool (*can_do_async)(struct msm_kms *kms, struct drm_atomic_commit *state);
+
+	/**
 	 * Prepare for atomic commit.  This is called after any previous
 	 * (async or otherwise) commit has completed.
 	 */
