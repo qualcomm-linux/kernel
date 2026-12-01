@@ -15,6 +15,7 @@
 #include <linux/soc/qcom/pdr.h>
 #include <linux/soc/qcom/pmic_glink.h>
 #include <linux/math.h>
+#include <linux/string.h>
 #include <linux/units.h>
 
 #define BATTMGR_CHEMISTRY_LEN	4
@@ -26,6 +27,13 @@ enum qcom_battmgr_variant {
 	QCOM_BATTMGR_SM8550,
 	QCOM_BATTMGR_X1E80100,
 };
+
+#define QCOM_BATTMGR_IFACE_AC		BIT(0)
+#define QCOM_BATTMGR_IFACE_BATTERY	BIT(1)
+#define QCOM_BATTMGR_IFACE_USB		BIT(2)
+#define QCOM_BATTMGR_IFACE_WIRELESS	BIT(3)
+#define QCOM_BATTMGR_IFACE_ALL		(QCOM_BATTMGR_IFACE_AC | QCOM_BATTMGR_IFACE_BATTERY | \
+					 QCOM_BATTMGR_IFACE_USB | QCOM_BATTMGR_IFACE_WIRELESS)
 
 #define MAX_USB_PORTS                   3
 
@@ -353,6 +361,7 @@ struct qcom_battmgr {
 	struct power_supply_config usb_psy_cfg;
 
 	struct work_struct enable_work;
+	unsigned long interfaces;
 
 	/*
 	 * @lock is used to prevent concurrent power supply requests to the
@@ -959,6 +968,47 @@ static const struct power_supply_desc sm8550_bat_psy_desc = {
 	.property_is_writeable = qcom_battmgr_bat_is_writeable,
 };
 
+static int qcom_battmgr_dcin_get_property(struct power_supply *psy,
+					  enum power_supply_property psp,
+					  union power_supply_propval *val)
+{
+	struct qcom_battmgr *battmgr = power_supply_get_drvdata(psy);
+	int ret;
+
+	if (!battmgr->service_up)
+		return -EAGAIN;
+
+	ret = qcom_battmgr_bat_sm8350_update(battmgr, psp);
+	if (ret < 0)
+		return ret;
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_STATUS:
+		val->intval = battmgr->status.status;
+		break;
+	case POWER_SUPPLY_PROP_PRESENT:
+		val->intval = battmgr->info.present;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static const enum power_supply_property dcin_props[] = {
+	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_PRESENT,
+};
+
+static const struct power_supply_desc dcin_psy_desc = {
+	.name = "qcom-battmgr-dcin",
+	.type = POWER_SUPPLY_TYPE_MAINS,
+	.properties = dcin_props,
+	.num_properties = ARRAY_SIZE(dcin_props),
+	.get_property = qcom_battmgr_dcin_get_property,
+};
+
 static int qcom_battmgr_ac_get_property(struct power_supply *psy,
 					enum power_supply_property psp,
 					union power_supply_propval *val)
@@ -1489,17 +1539,20 @@ static void qcom_battmgr_notification(struct qcom_battmgr *battmgr,
 	case NOTIF_BAT_STATUS:
 	case NOTIF_BAT_PROPERTY:
 	case NOTIF_BAT_CHARGING_STATE:
-		power_supply_changed(battmgr->bat_psy);
+		if (battmgr->bat_psy)
+			power_supply_changed(battmgr->bat_psy);
 		break;
 	case NOTIF_USB_PROPERTY:
-		power_supply_changed(battmgr->usb_psy);
+		if (battmgr->usb_psy)
+			power_supply_changed(battmgr->usb_psy);
 		if (battmgr->usb2_psy)
 			power_supply_changed(battmgr->usb2_psy);
 		if (battmgr->usb3_psy)
 			power_supply_changed(battmgr->usb3_psy);
 		break;
 	case NOTIF_WLS_PROPERTY:
-		power_supply_changed(battmgr->wls_psy);
+		if (battmgr->wls_psy)
+			power_supply_changed(battmgr->wls_psy);
 		break;
 	default:
 		dev_err(battmgr->dev, "unknown notification: %#x\n", notification);
@@ -2099,6 +2152,36 @@ static const struct of_device_id qcom_battmgr_of_variants[] = {
 	{}
 };
 
+static const char * const qcom_battmgr_iface_names[] = {
+	[0] = "ac",
+	[1] = "battery",
+	[2] = "usb",
+	[3] = "wireless",
+};
+
+static unsigned long qcom_battmgr_parse_interfaces(struct device *dev)
+{
+	const char *iface[ARRAY_SIZE(qcom_battmgr_iface_names)];
+	unsigned long mask = 0;
+	int count, i, j;
+
+	count = device_property_read_string_array(dev, "qcom,battmgr-interfaces",
+						  iface, ARRAY_SIZE(iface));
+	if (count < 0)
+		return QCOM_BATTMGR_IFACE_ALL;
+
+	for (i = 0; i < count; i++) {
+		for (j = 0; j < ARRAY_SIZE(qcom_battmgr_iface_names); j++) {
+			if (!strcmp(iface[i], qcom_battmgr_iface_names[j])) {
+				mask |= BIT(j);
+				break;
+			}
+		}
+	}
+
+	return mask;
+}
+
 static int qcom_battmgr_probe(struct auxiliary_device *adev,
 			      const struct auxiliary_device_id *id)
 {
@@ -2129,6 +2212,7 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 	mutex_init(&battmgr->lock);
 	init_completion(&battmgr->ack);
 
+	battmgr->interfaces = qcom_battmgr_parse_interfaces(dev);
 	match = of_match_device(qcom_battmgr_of_variants, dev->parent);
 	if (match)
 		battmgr->variant = (unsigned long)match->data;
@@ -2141,70 +2225,102 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 				     "failed to init battery charge control thresholds\n");
 
 	if (battmgr->variant == QCOM_BATTMGR_SC8280XP) {
-		battmgr->bat_psy = devm_power_supply_register(dev, &sc8280xp_bat_psy_desc,
-								&psy_cfg);
-		if (IS_ERR(battmgr->bat_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
-					     "failed to register battery power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_BATTERY) {
+			battmgr->bat_psy = devm_power_supply_register(dev, &sc8280xp_bat_psy_desc,
+									&psy_cfg);
+			if (IS_ERR(battmgr->bat_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
+						     "failed to register battery power supply\n");
+		}
 
-		battmgr->ac_psy = devm_power_supply_register(dev, &sc8280xp_ac_psy_desc, &psy_cfg_supply);
-		if (IS_ERR(battmgr->ac_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->ac_psy),
-					     "failed to register AC power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_AC) {
+			battmgr->ac_psy = devm_power_supply_register(dev, &sc8280xp_ac_psy_desc,
+									     &psy_cfg_supply);
+			if (IS_ERR(battmgr->ac_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->ac_psy),
+						     "failed to register AC power supply\n");
+		}
 
-		battmgr->usb_psy = devm_power_supply_register(dev, &sc8280xp_usb_psy_desc, &psy_cfg_supply);
-		if (IS_ERR(battmgr->usb_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->usb_psy),
-					     "failed to register USB power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_USB) {
+			battmgr->usb_psy = devm_power_supply_register(dev, &sc8280xp_usb_psy_desc,
+									      &psy_cfg_supply);
+			if (IS_ERR(battmgr->usb_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->usb_psy),
+						     "failed to register USB power supply\n");
+		}
 
-		battmgr->wls_psy = devm_power_supply_register(dev, &sc8280xp_wls_psy_desc,
-								&psy_cfg_supply);
-		if (IS_ERR(battmgr->wls_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
-					     "failed to register wireless charing power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_WIRELESS) {
+			battmgr->wls_psy = devm_power_supply_register(dev, &sc8280xp_wls_psy_desc,
+									      &psy_cfg_supply);
+			if (IS_ERR(battmgr->wls_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
+						     "failed to register wireless charing power supply\n");
+		}
 	} else if (battmgr->variant == QCOM_BATTMGR_X1E80100) {
-		battmgr->bat_psy = devm_power_supply_register(dev, &x1e80100_bat_psy_desc,
-								&psy_cfg);
-		if (IS_ERR(battmgr->bat_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
-					     "failed to register battery power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_BATTERY) {
+			battmgr->bat_psy = devm_power_supply_register(dev, &x1e80100_bat_psy_desc,
+									&psy_cfg);
+			if (IS_ERR(battmgr->bat_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
+						     "failed to register battery power supply\n");
+		}
 
-		battmgr->ac_psy = devm_power_supply_register(dev, &sc8280xp_ac_psy_desc,
-								&psy_cfg_supply);
-		if (IS_ERR(battmgr->ac_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->ac_psy),
-					     "failed to register AC power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_AC) {
+			battmgr->ac_psy = devm_power_supply_register(dev, &sc8280xp_ac_psy_desc,
+									     &psy_cfg_supply);
+			if (IS_ERR(battmgr->ac_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->ac_psy),
+						     "failed to register AC power supply\n");
+		}
 
-		battmgr->usb_psy = devm_power_supply_register(dev, &x1e80100_usb_psy_desc,
-								&psy_cfg_supply);
-		if (IS_ERR(battmgr->usb_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->usb_psy),
-					     "failed to register USB power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_USB) {
+			battmgr->usb_psy = devm_power_supply_register(dev, &x1e80100_usb_psy_desc,
+									      &psy_cfg_supply);
+			if (IS_ERR(battmgr->usb_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->usb_psy),
+						     "failed to register USB power supply\n");
+		}
 
-		battmgr->wls_psy = devm_power_supply_register(dev, &sc8280xp_wls_psy_desc, &psy_cfg_supply);
-		if (IS_ERR(battmgr->wls_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
-					     "failed to register wireless charing power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_WIRELESS) {
+			battmgr->wls_psy = devm_power_supply_register(dev, &sc8280xp_wls_psy_desc,
+									      &psy_cfg_supply);
+			if (IS_ERR(battmgr->wls_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
+						     "failed to register wireless charing power supply\n");
+		}
 	} else {
-		if (battmgr->variant == QCOM_BATTMGR_SM8550)
-			psy_desc = &sm8550_bat_psy_desc;
-		else
-			psy_desc = &sm8350_bat_psy_desc;
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_BATTERY) {
+			if (battmgr->variant == QCOM_BATTMGR_SM8550)
+				psy_desc = &sm8550_bat_psy_desc;
+			else
+				psy_desc = &sm8350_bat_psy_desc;
 
-		battmgr->bat_psy = devm_power_supply_register(dev, psy_desc, &psy_cfg);
-		if (IS_ERR(battmgr->bat_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
-					     "failed to register battery power supply\n");
+			battmgr->bat_psy = devm_power_supply_register(dev, psy_desc, &psy_cfg);
+			if (IS_ERR(battmgr->bat_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
+						     "failed to register battery power supply\n");
+		} else if (battmgr->interfaces & QCOM_BATTMGR_IFACE_AC) {
+			battmgr->bat_psy = devm_power_supply_register(dev, &dcin_psy_desc, &psy_cfg);
+			if (IS_ERR(battmgr->bat_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
+						     "failed to register AC power supply\n");
+		}
 
-		battmgr->usb_psy = devm_power_supply_register(dev, &sm8350_usb_psy_desc, &psy_cfg_supply);
-		if (IS_ERR(battmgr->usb_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->usb_psy),
-					     "failed to register USB power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_USB) {
+			battmgr->usb_psy = devm_power_supply_register(dev, &sm8350_usb_psy_desc,
+									      &psy_cfg_supply);
+			if (IS_ERR(battmgr->usb_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->usb_psy),
+						     "failed to register USB power supply\n");
+		}
 
-		battmgr->wls_psy = devm_power_supply_register(dev, &sm8350_wls_psy_desc, &psy_cfg_supply);
-		if (IS_ERR(battmgr->wls_psy))
-			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
-					     "failed to register wireless charing power supply\n");
+		if (battmgr->interfaces & QCOM_BATTMGR_IFACE_WIRELESS) {
+			battmgr->wls_psy = devm_power_supply_register(dev, &sm8350_wls_psy_desc,
+									      &psy_cfg_supply);
+			if (IS_ERR(battmgr->wls_psy))
+				return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
+						     "failed to register wireless charing power supply\n");
+		}
 	}
 
 	ret = devm_work_autocancel(dev, &battmgr->enable_work,
