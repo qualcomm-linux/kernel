@@ -356,6 +356,9 @@ dpu_kms_global_duplicate_state(struct drm_private_obj *obj)
 
 	__drm_atomic_helper_private_obj_duplicate_state(obj, &state->base);
 
+	/* The new state will track its own commits during commit setup. */
+	memset(state->pending_commits, 0, sizeof(state->pending_commits));
+
 	return &state->base;
 }
 
@@ -363,6 +366,12 @@ static void dpu_kms_global_destroy_state(struct drm_private_obj *obj,
 				      struct drm_private_state *state)
 {
 	struct dpu_global_state *dpu_state = to_dpu_global_state(state);
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(dpu_state->pending_commits); i++) {
+		if (dpu_state->pending_commits[i])
+			drm_crtc_commit_put(dpu_state->pending_commits[i]);
+	}
 
 	kfree(dpu_state);
 }
@@ -460,6 +469,77 @@ static int dpu_kms_check_mode_changed(struct msm_kms *kms, struct drm_atomic_com
 		dpu_crtc_check_mode_changed(old_crtc_state, new_crtc_state);
 
 	return 0;
+}
+
+static int dpu_kms_atomic_commit_setup(struct msm_kms *kms,
+				       struct drm_atomic_commit *state)
+{
+	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	struct drm_private_state *priv_state;
+	struct dpu_global_state *global_state;
+	struct drm_crtc_state *crtc_state;
+	struct drm_crtc *crtc;
+	int i;
+
+	priv_state = drm_atomic_get_new_private_obj_state(state, &dpu_kms->global_state);
+	if (!priv_state)
+		return 0;
+
+	global_state = to_dpu_global_state(priv_state);
+	for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
+		if (crtc_state->commit)
+			global_state->pending_commits[drm_crtc_index(crtc)] =
+				drm_crtc_commit_get(crtc_state->commit);
+	}
+
+	return 0;
+}
+
+static void dpu_kms_prepare_commit(struct msm_kms *kms, struct drm_atomic_commit *state)
+{
+	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	struct drm_private_state *priv_state;
+	struct dpu_global_state *global_state;
+	unsigned int i;
+	int ret;
+
+	priv_state = drm_atomic_get_old_private_obj_state(state, &dpu_kms->global_state);
+	if (!priv_state)
+		return;
+
+	global_state = to_dpu_global_state(priv_state);
+	/*
+	 * Virtual planes on different CRTCs can reuse the same SSPP. The
+	 * per-CRTC and per-plane dependencies do not cover that handoff.
+	 * Wait for the previous resource update before programming hardware.
+	 */
+	for (i = 0; i < ARRAY_SIZE(global_state->pending_commits); i++) {
+		if (!global_state->pending_commits[i])
+			continue;
+
+		ret = drm_crtc_commit_wait(global_state->pending_commits[i]);
+		if (ret)
+			drm_err(kms->dev, "CRTC %u resource commit wait timed out\n", i);
+	}
+}
+
+static bool dpu_kms_can_do_async(struct msm_kms *kms, struct drm_atomic_commit *state)
+{
+	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	struct drm_private_state *old_priv_state, *new_priv_state;
+	const struct dpu_global_state *old_global_state, *new_global_state;
+
+	new_priv_state = drm_atomic_get_new_private_obj_state(state, &dpu_kms->global_state);
+	if (!new_priv_state)
+		return true;
+
+	old_priv_state = drm_atomic_get_old_private_obj_state(state, &dpu_kms->global_state);
+	old_global_state = to_dpu_global_state(old_priv_state);
+	new_global_state = to_dpu_global_state(new_priv_state);
+
+	return !memcmp(old_global_state->sspp_to_crtc_id,
+		       new_global_state->sspp_to_crtc_id,
+		       sizeof(new_global_state->sspp_to_crtc_id));
 }
 
 static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
@@ -1110,6 +1190,9 @@ static const struct msm_kms_funcs kms_funcs = {
 	.enable_commit   = dpu_kms_enable_commit,
 	.disable_commit  = dpu_kms_disable_commit,
 	.check_mode_changed = dpu_kms_check_mode_changed,
+	.atomic_commit_setup = dpu_kms_atomic_commit_setup,
+	.prepare_commit  = dpu_kms_prepare_commit,
+	.can_do_async    = dpu_kms_can_do_async,
 	.flush_commit    = dpu_kms_flush_commit,
 	.wait_flush      = dpu_kms_wait_flush,
 	.complete_commit = dpu_kms_complete_commit,
