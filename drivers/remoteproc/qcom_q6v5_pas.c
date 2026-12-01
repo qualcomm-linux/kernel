@@ -9,12 +9,14 @@
  */
 
 #include <linux/clk.h>
+#include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
@@ -50,6 +52,18 @@
 struct tmd_name {
 	const char *name;
 	int id;
+};
+
+/**
+ * struct qcom_pas_cluster_desc - static description of a cluster of PAS instances
+ * @name:	human-readable cluster name, used in log messages
+ *
+ * One instance of this exists per cluster in a given SoC, and is referenced by
+ * the qcom_pas_data of every member. The pointer itself identifies the cluster,
+ * so members are exactly those instances whose descriptor points here.
+ */
+struct qcom_pas_cluster_desc {
+	const char *name;
 };
 
 struct qcom_pas_data {
@@ -90,7 +104,12 @@ struct qcom_pas_data {
 	 * the SMMU in privilege mode.
 	 */
 	bool iommu_priv;
+
+	const struct qcom_pas_cluster_desc *cluster;
+	bool cluster_root;
 };
+
+struct qcom_pas_cluster;
 
 struct qcom_pas {
 	struct device *dev;
@@ -153,7 +172,124 @@ struct qcom_pas {
 	struct qcom_pas_context *dtb_pas_ctx;
 
 	struct qmi_tmd_client *tmd_inst;
+
+	struct qcom_pas_cluster *cluster;
+	struct list_head cluster_node;
+	bool is_cluster_root;
 };
+
+/**
+ * struct qcom_pas_cluster - state shared by clustered PAS instances
+ * @desc:	static description of this cluster, the key into the global list
+ * @list:	linkage in qcom_pas_cluster_list
+ * @lock:	protects @members and @root
+ * @members:	list of struct qcom_pas, linked via cluster_node
+ * @root:	the member owning the resources shared across the cluster
+ * @refcount:	number of members currently attached to this cluster
+ *
+ * PAS instances whose descriptors reference the same qcom_pas_cluster_desc
+ * share one of these.
+ */
+struct qcom_pas_cluster {
+	const struct qcom_pas_cluster_desc *desc;
+	struct list_head list;
+
+	struct mutex lock;
+	struct list_head members;
+	struct qcom_pas *root;
+
+	int refcount;
+};
+
+static LIST_HEAD(qcom_pas_cluster_list);
+static DEFINE_MUTEX(qcom_pas_cluster_list_lock);
+
+static struct qcom_pas_cluster *
+qcom_pas_cluster_get(const struct qcom_pas_cluster_desc *desc)
+{
+	struct qcom_pas_cluster *cluster;
+
+	guard(mutex)(&qcom_pas_cluster_list_lock);
+
+	list_for_each_entry(cluster, &qcom_pas_cluster_list, list) {
+		if (cluster->desc == desc) {
+			cluster->refcount++;
+			return cluster;
+		}
+	}
+
+	cluster = kzalloc(sizeof(*cluster), GFP_KERNEL);
+	if (!cluster)
+		return NULL;
+
+	cluster->desc = desc;
+	mutex_init(&cluster->lock);
+	INIT_LIST_HEAD(&cluster->members);
+	cluster->refcount = 1;
+	list_add_tail(&cluster->list, &qcom_pas_cluster_list);
+
+	return cluster;
+}
+
+static void qcom_pas_cluster_put(struct qcom_pas_cluster *cluster)
+{
+	guard(mutex)(&qcom_pas_cluster_list_lock);
+
+	if (--cluster->refcount == 0) {
+		list_del(&cluster->list);
+		kfree(cluster);
+	}
+}
+
+/**
+ * qcom_pas_cluster_init() - join the cluster described by @desc, if any
+ * @pas:	PAS instance being probed
+ * @desc:	@pas's static description
+ *
+ * Cluster membership and root-ness are properties of the DSP instance itself,
+ * not of the board, so both come from the compatible via @desc. Instances
+ * whose descriptor names no cluster are not part of one; @pas->cluster is left
+ * NULL and this is a no-op (e.g. cdsp0-3).
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+static int qcom_pas_cluster_init(struct qcom_pas *pas,
+				 const struct qcom_pas_data *desc)
+{
+	if (!desc->cluster)
+		return 0;
+
+	pas->cluster = qcom_pas_cluster_get(desc->cluster);
+	if (!pas->cluster)
+		return -ENOMEM;
+
+	pas->is_cluster_root = desc->cluster_root;
+
+	scoped_guard(mutex, &pas->cluster->lock) {
+		list_add_tail(&pas->cluster_node, &pas->cluster->members);
+		if (pas->is_cluster_root)
+			pas->cluster->root = pas;
+	}
+
+	return 0;
+}
+
+static void qcom_pas_cluster_exit(struct qcom_pas *pas)
+{
+	struct qcom_pas_cluster *cluster = pas->cluster;
+
+	if (!cluster)
+		return;
+
+	scoped_guard(mutex, &cluster->lock) {
+		list_del(&pas->cluster_node);
+		if (cluster->root == pas)
+			cluster->root = NULL;
+	}
+
+	qcom_pas_cluster_put(cluster);
+	pas->cluster = NULL;
+}
 
 static void qcom_pas_segment_dump(struct rproc *rproc,
 				  struct rproc_dump_segment *segment,
@@ -969,6 +1105,12 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	pas = rproc->priv;
 	pas->dev = &pdev->dev;
 	pas->rproc = rproc;
+
+	ret = qcom_pas_cluster_init(pas, desc);
+	if (ret)
+		return ret;
+	rproc->cluster = pas->cluster;
+
 	pas->minidump_id = desc->minidump_id;
 	pas->pas_id = desc->pas_id;
 	pas->lite_pas_id = desc->lite_pas_id;
@@ -1077,6 +1219,7 @@ unassign_mem:
 	qcom_pas_unassign_memory_region(pas);
 free_rproc:
 	device_init_wakeup(pas->dev, false);
+	qcom_pas_cluster_exit(pas);
 
 	return ret;
 }
@@ -1092,6 +1235,9 @@ static void qcom_pas_remove(struct platform_device *pdev)
 
 	if (pas->tmd_inst)
 		qmi_tmd_exit(pas->tmd_inst);
+
+	pas->rproc->cluster = NULL;
+	qcom_pas_cluster_exit(pas);
 
 	qcom_q6v5_deinit(&pas->q6v5);
 	qcom_pas_unassign_memory_region(pas);
