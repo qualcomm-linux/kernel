@@ -1007,7 +1007,7 @@
 	firmware-name = "qcom/nord/adsp2.mbn",
 			"qcom/nord/adsp2_dtb.mbn";
 
-	status = "okay";
+	status = "disabled";
 };
 
 &remoteproc_cdsp0 {
