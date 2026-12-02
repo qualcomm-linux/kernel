@@ -3080,10 +3080,7 @@ static void fastrpc_notify_users(struct fastrpc_user *user)
 	list_for_each_entry(ctx, &user->interrupted, node) {
 		ctx->retval = -EPIPE;
 		complete(&ctx->work);
-		if (!ctx->put_work_scheduled) {
-			ctx->put_work_scheduled = true;
-			schedule_work(&ctx->put_work);
-		}
+		fastrpc_context_schedule_put_work(ctx);
 	}
 	spin_unlock(&user->lock);
 }
