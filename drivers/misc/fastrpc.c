@@ -1496,7 +1496,7 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	if (!cctx->remote_heap || !cctx->remote_heap->dma_addr ||
 	    !cctx->remote_heap->size) {
 		err = -ENOMEM;
-		dev_dbg(fl->sctx->dev,
+		dev_err(fl->sctx->dev,
 			"remote heap memory region is not added\n");
 		return err;
 	}
