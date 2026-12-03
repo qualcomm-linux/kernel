@@ -2226,8 +2226,7 @@ static unsigned long ufs_qcom_opp_freq_to_clk_freq(struct ufs_hba *hba,
 
 	opp = dev_pm_opp_find_freq_exact_indexed(hba->dev, freq, 0, true);
 	if (IS_ERR_OR_NULL(opp)) {
-		dev_err(hba->dev, "%s: Failed to find OPP for exact frequency %lu\n",
-			__func__, freq);
+		dev_err(hba->dev, "Failed to find OPP for exact frequency %lu\n", freq);
 		return 0;
 	}
 
@@ -2255,8 +2254,8 @@ static unsigned long ufs_qcom_opp_freq_to_clk_freq(struct ufs_hba *hba,
 
 static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 {
-	struct dev_pm_opp *opp;
 	unsigned long unipro_freq;
+	struct dev_pm_opp *opp;
 	u32 gear = UFS_HS_DONT_CHANGE;
 
 	if (!hba->use_pm_opp)
@@ -2264,8 +2263,7 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 
 	opp = dev_pm_opp_find_freq_exact_indexed(hba->dev, freq, 0, true);
 	if (IS_ERR_OR_NULL(opp)) {
-		dev_err(hba->dev, "%s: Failed to find OPP for exact frequency %lu\n",
-			__func__, freq);
+		dev_err(hba->dev, "Failed to find OPP for exact frequency %lu\n", freq);
 		return gear;
 	}
 
@@ -2274,13 +2272,14 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 	dev_pm_opp_put(opp);
 
 	/*
-	 * Greater than max gear means that there is no specified gear configured in DT
-	 * or the specified gear is invalid.
+	 * If opp-level is not configured in DT or the specified gear exceeds
+	 * the max supported gear, fall back to the frequency-to-gear table.
 	 */
-	if (gear <= hba->max_pwr_info.info.gear_rx)
+	if (gear != OPP_LEVEL_UNSET && gear <= hba->max_pwr_info.info.gear_rx)
 		return gear;
 
 	gear = UFS_HS_DONT_CHANGE;
+
 	unipro_freq = ufs_qcom_opp_freq_to_clk_freq(hba, freq, "core_clk_unipro");
 	switch (unipro_freq) {
 	case 403000000:
