@@ -592,12 +592,16 @@ static void pmic_glink_altmode_put_switch(void *data)
 static void pmic_glink_altmode_enable_worker(struct work_struct *work)
 {
 	struct pmic_glink_altmode *altmode = work_to_altmode(work);
+	u32 val = 0;
 	int ret;
 
 	/* Set OS to installer for now to restrict USB4/TBT negotiation */
-	ret = pmic_glink_altmode_request(altmode, ALTMODE_PAN_EN,
-					 FIELD_PREP(PAN_EN_VERSION, 1) |
-					 FIELD_PREP(PAN_EN_OS_TYPE, PAN_EN_OS_INSTALLER));
+	if (device_is_compatible(altmode->dev, "qcom,glymur-pmic-glink")) {
+		val = FIELD_PREP(PAN_EN_VERSION, 1) |
+		      FIELD_PREP(PAN_EN_OS_TYPE, PAN_EN_OS_INSTALLER);
+	}
+
+	ret = pmic_glink_altmode_request(altmode, ALTMODE_PAN_EN, val);
 	if (ret)
 		dev_err(altmode->dev, "failed to request altmode notifications: %d\n", ret);
 }
