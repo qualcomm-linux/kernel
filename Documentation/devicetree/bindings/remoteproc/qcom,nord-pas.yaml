@@ -17,6 +17,8 @@ properties:
   compatible:
     enum:
       - qcom,nord-adsp-pas
+      - qcom,nord-adsp1-pas
+      - qcom,nord-adsp2-pas
       - qcom,nord-cdsp0-pas
       - qcom,nord-cdsp1-pas
       - qcom,nord-cdsp2-pas
@@ -46,6 +48,9 @@ properties:
   clock-names:
     items:
       - const: xo
+
+  iommus:
+    maxItems: 1
 
   qcom,qmp:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -101,6 +106,8 @@ allOf:
         compatible:
           enum:
             - qcom,nord-adsp-pas
+            - qcom,nord-adsp1-pas
+            - qcom,nord-adsp2-pas
     then:
       properties:
         power-domains:
