@@ -818,7 +818,7 @@
 		};
 	};
 
-	qcom,cam-cdm-intf {
+	cam_cdm_intf: qcom,cam-cdm-intf {
 		compatible = "qcom,cam-cdm-intf";
 		label = "cam-cdm-intf";
 		num-hw-cdm = <2>;
@@ -827,25 +827,25 @@
 		status = "okay";
 	};
 
-	qcom,cam-isp {
+	cam_isp: qcom,cam-isp {
 		compatible = "qcom,cam-isp";
 		arch-compat = "tfe";
 		status = "okay";
 	};
 
-	qcom,cam-ope {
+	cam_ope: qcom,cam-ope {
 		compatible = "qcom,cam-ope";
 		compat-hw-name = "qcom,ope";
 		num-ope = <1>;
 		status = "okay";
 	};
 
-	qcom,cam-req-mgr {
+	cam_req_mgr: qcom,cam-req-mgr {
 		compatible = "qcom,cam-req-mgr";
 		status = "okay";
 	};
 
-	qcom,cam-smmu {
+	cam_smmu: qcom,cam-smmu {
 		compatible = "qcom,msm-cam-smmu", "simple-bus";
 		status = "okay";
 
@@ -909,12 +909,12 @@
 		};
 	};
 
-	qcom,cam-sync {
+	cam_sync: qcom,cam-sync {
 		compatible = "qcom,cam-sync";
 		status = "okay";
 	};
 
-	qcom,camera {
+	camera: qcom,camera {
 		compatible = "qcom,camera_shikra";
 		status = "okay";
 	};
