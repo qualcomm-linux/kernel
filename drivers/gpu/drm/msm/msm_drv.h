@@ -359,7 +359,7 @@ bool msm_dp_needs_periph_flush(const struct msm_dp *dp_display,
 			       const struct drm_display_mode *mode);
 bool msm_dp_wide_bus_available(const struct msm_dp *dp_display);
 int msm_dp_get_mst_max_stream(struct msm_dp *dp_display);
-int msm_dp_mst_register(struct msm_dp *dp_display);
+int msm_dp_mst_register(struct msm_dp *dp_display, unsigned int max_streams);
 void msm_dp_mst_unregister(struct msm_dp *dp_display);
 int msm_dp_mst_attach_encoder(struct msm_dp *dp_display, unsigned int stream_id,
 			      struct drm_encoder *encoder);
@@ -369,6 +369,9 @@ void msm_dp_mst_stream_post_disable(struct drm_encoder *enc, struct drm_atomic_c
 int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 				   struct drm_crtc_state *crtc_state,
 				   struct drm_connector_state *conn_state);
+int msm_dp_mst_atomic_check(struct drm_atomic_commit *state);
+void msm_dp_mst_atomic_wait_for_dependencies(struct drm_atomic_commit *state);
+int msm_dp_mst_atomic_setup_commit(struct drm_atomic_commit *state);
 
 #else
 static inline int __init msm_dp_register(void)
@@ -406,7 +409,8 @@ static inline int msm_dp_get_mst_max_stream(struct msm_dp *dp_display)
 	return -EINVAL;
 }
 
-static inline int msm_dp_mst_register(struct msm_dp *dp_display)
+static inline int msm_dp_mst_register(struct msm_dp *dp_display,
+				      unsigned int max_streams)
 {
 	return -EINVAL;
 }
@@ -434,6 +438,20 @@ static inline int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 						 struct drm_connector_state *cos)
 {
 	return -EINVAL;
+}
+
+static inline int msm_dp_mst_atomic_check(struct drm_atomic_commit *state)
+{
+	return 0;
+}
+
+static inline void msm_dp_mst_atomic_wait_for_dependencies(struct drm_atomic_commit *state)
+{
+}
+
+static inline int msm_dp_mst_atomic_setup_commit(struct drm_atomic_commit *state)
+{
+	return 0;
 }
 
 #endif

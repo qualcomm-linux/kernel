@@ -2925,16 +2925,20 @@ int msm_dp_ctrl_on_stream(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *
 
 	ret = msm_dp_ctrl_mst_send_act(msm_dp_ctrl, panel);
 	if (ret)
-		return ret;
+		goto err_pclk;
 
 	ret = msm_dp_ctrl_wait4video_ready(ctrl);
 	if (ret)
-		return ret;
+		goto err_pclk;
 
 	mainlink_ready = msm_dp_ctrl_mainlink_ready(ctrl);
 	drm_dbg_dp(ctrl->drm_dev,
 		"mainlink %s\n", mainlink_ready ? "READY" : "NOT READY");
 
+	return ret;
+
+err_pclk:
+	msm_dp_ctrl_off_pixel_clk(msm_dp_ctrl, panel->stream_id);
 	return ret;
 }
 
@@ -3046,6 +3050,23 @@ irqreturn_t msm_dp_ctrl_isr(struct msm_dp_ctrl *msm_dp_ctrl,
 
 	/* DP aux isr */
 	isr = msm_dp_ctrl_get_aux_interrupt(ctrl);
+	/*
+	 * PLL_UNLOCK_DET shares DP_INTERRUPT_STATUS with the AUX sources, but
+	 * it reports the DP PHY PLL (link clock source), not an AUX transfer
+	 * event. It is expected whenever the PHY is (re)initialised with the
+	 * link down, so only complain if the link is actually running.
+	 */
+	if (isr & DP_INTR_PLL_UNLOCKED) {
+		if (ctrl->link_clks_on)
+			dev_warn_ratelimited(ctrl->dev,
+					     "DP PHY PLL unlocked while link is active\n");
+		else
+			drm_dbg_dp(ctrl->drm_dev, "DP PHY PLL unlocked, link off\n");
+
+		isr &= ~DP_INTR_PLL_UNLOCKED;
+		ret = IRQ_HANDLED;
+	}
+
 	if (isr)
 		ret |= msm_dp_aux_isr(ctrl->aux, isr);
 

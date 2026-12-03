@@ -647,6 +647,19 @@ static int _dpu_kms_initialize_dsi(struct drm_device *dev,
 	return rc;
 }
 
+/* An MST stream needs its own INTF; count what the catalog gives this DP controller. */
+static int dpu_kms_dp_intf_cnt(const struct dpu_mdss_cfg *catalog, u32 controller_id)
+{
+	int i, cnt = 0;
+
+	for (i = 0; i < catalog->intf_count; i++)
+		if (catalog->intf[i].type == INTF_DP &&
+		    catalog->intf[i].controller_id == controller_id)
+			cnt++;
+
+	return cnt;
+}
+
 static int _dpu_kms_initialize_displayport(struct drm_device *dev,
 					    struct msm_drm_private *priv,
 					    struct dpu_kms *dpu_kms)
@@ -679,10 +692,16 @@ static int _dpu_kms_initialize_displayport(struct drm_device *dev,
 			return rc;
 		}
 
-		stream_cnt = msm_dp_get_mst_max_stream(priv->kms->dp[i]);
+		/*
+		 * The DP block may describe more streams than the DPU can drive
+		 * (e.g. SC8180X, whose 2nd-stream INTF is shared by DP0/DP1 and
+		 * not modelled in the catalog). Only enable what both sides have.
+		 */
+		stream_cnt = min_t(int, msm_dp_get_mst_max_stream(priv->kms->dp[i]),
+				   dpu_kms_dp_intf_cnt(dpu_kms->catalog, i));
 
 		if (stream_cnt > 1) {
-			rc = msm_dp_mst_register(priv->kms->dp[i]);
+			rc = msm_dp_mst_register(priv->kms->dp[i], stream_cnt);
 			if (rc) {
 				DPU_ERROR("dp_mst_init failed for DP, rc = %d\n", rc);
 				return rc;
