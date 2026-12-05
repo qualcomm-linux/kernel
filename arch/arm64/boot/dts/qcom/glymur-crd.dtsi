@@ -1050,6 +1050,16 @@
 			remote-endpoint = <&wwan_m2_pcie_ep>;
 		};
 	};
+
+	 pcie@0,0 {
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+                #address-cells = <3>;
+                #size-cells = <2>;
+                device_type = "pci";
+                ranges;
+
+		qcom,smmu-bypass;
+	};
 };
 
 &pmcx0102_c_e0_temp_alarm {
