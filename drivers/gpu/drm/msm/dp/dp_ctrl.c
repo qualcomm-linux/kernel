@@ -3046,6 +3046,18 @@ irqreturn_t msm_dp_ctrl_isr(struct msm_dp_ctrl *msm_dp_ctrl,
 
 	/* DP aux isr */
 	isr = msm_dp_ctrl_get_aux_interrupt(ctrl);
+
+	if (isr & DP_INTR_PLL_UNLOCKED) {
+		if (ctrl->link_clks_on)
+			dev_warn_ratelimited(ctrl->dev,
+					     "DP PHY PLL unlocked while link is active\n");
+		else
+			drm_dbg_dp(ctrl->drm_dev, "DP PHY PLL unlocked, link off\n");
+
+		isr &= ~DP_INTR_PLL_UNLOCKED;
+		ret = IRQ_HANDLED;
+	}
+
 	if (isr)
 		ret |= msm_dp_aux_isr(ctrl->aux, isr);
 
