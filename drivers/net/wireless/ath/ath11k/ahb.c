@@ -1309,8 +1309,7 @@ static void ath11k_ahb_remove(struct platform_device *pdev)
 
 	ath11k_ahb_remove_prepare(ab);
 
-	if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags) ||
-	    !test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags)) {
+	if (!test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags)) {
 		ath11k_ahb_power_down(ab, false);
 		ath11k_debugfs_soc_destroy(ab);
 		ath11k_qmi_deinit_service(ab);
