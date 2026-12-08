@@ -9,6 +9,7 @@
 #include <drm/display/drm_dp_mst_helper.h>
 #include <linux/pm_runtime.h>
 
+#include "msm_kms.h"
 #include "dp_mst_drm.h"
 #include "dp_panel.h"
 
@@ -630,4 +631,40 @@ unsigned int msm_dp_mst_get_max_streams(struct msm_dp *dp_display)
 	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
 
 	return mst ? mst->max_streams : 1;
+}
+
+int msm_dp_mst_atomic_check(struct drm_atomic_commit *state)
+{
+	struct msm_drm_private *priv = state->dev->dev_private;
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(priv->kms->dp); i++) {
+		struct msm_dp *dp = priv->kms->dp[i];
+		struct drm_connector_state *conn_state;
+		struct msm_dp_mst *mst;
+
+		if (!dp || !dp->msm_dp_mst)
+			continue;
+
+		conn_state = drm_atomic_get_new_connector_state(state, dp->connector);
+		if (!conn_state)
+			continue;
+
+		mst = dp->msm_dp_mst;
+		ret = drm_dp_mst_root_conn_atomic_check(conn_state, &mst->mst_mgr);
+		if (ret)
+			return ret;
+	}
+
+	return drm_dp_mst_atomic_check(state);
+}
+
+void msm_dp_mst_atomic_wait_for_dependencies(struct drm_atomic_commit *state)
+{
+	drm_dp_mst_atomic_wait_for_dependencies(state);
+}
+
+int msm_dp_mst_atomic_setup_commit(struct drm_atomic_commit *state)
+{
+	return drm_dp_mst_atomic_setup_commit(state);
 }
