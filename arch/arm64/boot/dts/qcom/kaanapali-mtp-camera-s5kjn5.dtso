@@ -79,3 +79,7 @@
 		remote-endpoint = <&camss_csiphy2_inep>;
 	};
 };
+
+&i2c9 {
+	status = "disabled";
+};
