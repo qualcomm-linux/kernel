@@ -651,11 +651,6 @@ hamoa-camx-el2-dtbs  := hamoa-iot-evk-el2.dtb hamoa-evk-camx.dtbo hamoa-camx-el2
 dtb-$(CONFIG_ARCH_QCOM)	+= hamoa-camx-el2.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= hamoa-camx-el2.dtbo
 
-kalambo-crd-camx-dtbs := kalambo-crd.dtb kalambo-crd-camx.dtbo
-
-dtb-$(CONFIG_ARCH_QCOM) += kalambo-crd-camx.dtb
-dtb-$(CONFIG_ARCH_QCOM) += kalambo-crd-camx.dtbo
-
 lemans-evk-camx-dtbs	:= lemans-evk.dtb lemans-evk-camx.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-evk-camx.dtb
@@ -669,11 +664,6 @@ dtb-$(CONFIG_ARCH_QCOM)	+= lemans-camx-el2.dtbo
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-evk-staging.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-staging.dtbo
-
-mahua-crd-camx-dtbs := mahua-crd.dtb mahua-crd-camx.dtbo
-
-dtb-$(CONFIG_ARCH_QCOM) += mahua-crd-camx.dtb
-dtb-$(CONFIG_ARCH_QCOM) += mahua-crd-camx.dtbo
 
 monaco-evk-camx-dtbs   := monaco-evk.dtb monaco-evk-camx.dtbo
 
