@@ -309,7 +309,10 @@ static void msm_dp_display_mst_enable(struct msm_dp_display_private *dp)
 	}
 
 	msm_dp->mst_active = true;
-	msm_dp_mst_display_set_mgr_state(msm_dp, true);
+
+	ret = msm_dp_mst_display_set_mgr_state(msm_dp, true);
+	if (ret < 0)
+		msm_dp->mst_active = false;
 }
 
 static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
@@ -331,7 +334,7 @@ static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
 	if (rc)
 		goto end;
 
-	if (msm_dp_ctrl_get_stream_cnt(dp->ctrl) > 1)
+	if (msm_dp_mst_get_max_streams(&dp->msm_dp_display) > 1)
 		mst_mode = drm_dp_read_mst_cap(dp->aux, dp->panel->dpcd);
 
 	if (mst_mode != DRM_DP_MST) {
@@ -630,6 +633,7 @@ struct msm_dp_panel *msm_dp_display_get_panel(struct msm_dp *msm_dp_display,
 	}
 
 	dp_panel->stream_id = stream_id;
+	dp_panel->hw_revision = dp->panel->hw_revision;
 
 	return dp_panel;
 }
@@ -1086,7 +1090,7 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
 	}
 
 	/* Mark SST connector as disconnected in DP boot-up case */
-	if (msm_dp_ctrl_get_stream_cnt(priv->ctrl) > 1 &&
+	if (msm_dp_mst_get_max_streams(&priv->msm_dp_display) > 1 &&
 	    drm_dp_read_mst_cap(priv->aux, dpcd) == DRM_DP_MST)
 		status = connector_status_disconnected;
 
@@ -1384,14 +1388,13 @@ int msm_dp_get_mst_max_stream(struct msm_dp *msm_dp_display)
 	return msm_dp_ctrl_get_stream_cnt(dp->ctrl);
 }
 
-int msm_dp_mst_register(struct msm_dp *msm_dp_display)
+int msm_dp_mst_register(struct msm_dp *msm_dp_display, unsigned int max_streams)
 {
 	struct msm_dp_display_private *dp;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
-	return msm_dp_mst_mgr_init(msm_dp_display, dp->link,
-				   msm_dp_ctrl_get_stream_cnt(dp->ctrl), dp->aux);
+	return msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
 }
 
 void msm_dp_mst_unregister(struct msm_dp *msm_dp_display)
@@ -1527,10 +1530,66 @@ static int msm_dp_pm_runtime_resume(struct device *dev)
 	return 0;
 }
 
+static int msm_dp_pm_suspend(struct device *dev)
+{
+	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+	bool mst_active;
+
+	scoped_guard(mutex, &dp->plugged_lock)
+		mst_active = msm_dp_display->mst_active;
+
+	if (mst_active) {
+		msm_dp_mst_suspend(msm_dp_display);
+
+		scoped_guard(mutex, &dp->plugged_lock) {
+			if (!msm_dp_display->link_ready)
+				msm_dp_display_host_phy_exit(dp);
+		}
+	}
+
+	return pm_runtime_force_suspend(dev);
+}
+
+static int msm_dp_pm_resume(struct device *dev)
+{
+	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+	bool mst_active;
+	int ret;
+
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
+
+	scoped_guard(mutex, &dp->plugged_lock) {
+		mst_active = msm_dp_display->mst_active;
+		if (mst_active) {
+			msm_dp_display_host_phy_init(dp);
+			msm_dp_aux_enable_xfers(dp->aux, true);
+		}
+	}
+
+	if (!mst_active || msm_dp_mst_resume(msm_dp_display) >= 0)
+		return 0;
+
+	drm_dbg_dp(dp->drm_dev, "MST topology gone after resume\n");
+
+	scoped_guard(mutex, &dp->plugged_lock) {
+		if (msm_dp_display->mst_active) {
+			msm_dp_mst_display_set_mgr_state(msm_dp_display, false);
+			msm_dp_display->mst_active = false;
+		}
+	}
+
+	drm_kms_helper_hotplug_event(dp->drm_dev);
+
+	return 0;
+}
+
 static const struct dev_pm_ops msm_dp_pm_ops = {
 	SET_RUNTIME_PM_OPS(msm_dp_pm_runtime_suspend, msm_dp_pm_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
-				pm_runtime_force_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(msm_dp_pm_suspend, msm_dp_pm_resume)
 };
 
 static struct platform_driver msm_dp_display_driver = {
@@ -1760,7 +1819,7 @@ void msm_dp_display_unprepare(struct msm_dp *msm_dp_display)
 
 	msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
 
-	if (dp->link->sink_count == 0)
+	if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
 		/* re-init the PHY so that we can listen to Dongle disconnect */
 		msm_dp_ctrl_reinit_phy(dp->ctrl);
 	else
