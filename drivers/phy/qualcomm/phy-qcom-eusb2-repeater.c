@@ -11,8 +11,12 @@
 #include <linux/phy/phy.h>
 
 /* eUSB2 status registers */
+#define EUSB2_REVISION1			0x00
 #define EUSB2_RPTR_STATUS		0x08
 #define	RPTR_OK				BIT(7)
+
+/* Barrington (SMB2370) silicon revision that implements the babble timer */
+#define EUSB2_REV_BARRINGTON_V2		0x04
 
 /* eUSB2 control registers */
 #define EUSB2_EN_CTL1			0x46
@@ -23,6 +27,14 @@
 
 #define EUSB2_FORCE_VAL_5		0xeD
 #define V_CLK_19P2M_EN			BIT(6)
+
+#define EUSB2_BABBLE_TMR		0x43
+#define BABBLE_TMR_EN			BIT(0)
+#define BABBLE_TMR_SEL_800US		BIT(1)
+#define BABBLE_TMR_LSFS_EN		BIT(3)
+#define BABBLE_TMR_MASK			GENMASK(6, 0)
+#define BABBLE_TMR_HOST_VAL		(BABBLE_TMR_EN | BABBLE_TMR_SEL_800US | \
+					 BABBLE_TMR_LSFS_EN)
 
 #define EUSB2_TUNE_USB2_CROSSOVER	0x50
 #define EUSB2_TUNE_IUSB2		0x51
@@ -58,6 +70,7 @@ struct eusb2_repeater_cfg {
 	int init_tbl_num;
 	const char * const *vreg_list;
 	int num_vregs;
+	bool babble_tmr;
 };
 
 struct eusb2_repeater {
@@ -68,6 +81,7 @@ struct eusb2_repeater {
 	const struct eusb2_repeater_cfg *cfg;
 	u32 base;
 	enum phy_mode mode;
+	bool has_babble_tmr;
 };
 
 static const char * const pm8550b_vreg_l[] = {
@@ -120,6 +134,7 @@ static const struct eusb2_repeater_cfg smb2370_eusb2_cfg = {
 	.init_tbl_num	= ARRAY_SIZE(smb2370_init_tbl),
 	.vreg_list	= pm8550b_vreg_l,
 	.num_vregs	= ARRAY_SIZE(pm8550b_vreg_l),
+	.babble_tmr	= true,
 };
 
 static int eusb2_repeater_init_vregs(struct eusb2_repeater *rptr)
@@ -136,6 +151,23 @@ static int eusb2_repeater_init_vregs(struct eusb2_repeater *rptr)
 		rptr->vregs[i].supply = rptr->cfg->vreg_list[i];
 
 	return devm_regulator_bulk_get(dev, num, rptr->vregs);
+}
+
+/*
+ * LS/FS babble detection must only be enabled while acting as a host; it must
+ * not be set in HS peripheral mode. Program it per role on the instances that
+ * have the timer, and leave the register untouched everywhere else.
+ */
+static int eusb2_repeater_set_babble_tmr(struct eusb2_repeater *rptr,
+					 enum phy_mode mode)
+{
+	if (!rptr->has_babble_tmr)
+		return 0;
+
+	return regmap_update_bits(rptr->regmap, rptr->base + EUSB2_BABBLE_TMR,
+				  BABBLE_TMR_MASK,
+				  mode == PHY_MODE_USB_HOST ?
+				  BABBLE_TMR_HOST_VAL : 0);
 }
 
 static int eusb2_repeater_init(struct phy *phy)
@@ -183,11 +215,21 @@ static int eusb2_repeater_init(struct phy *phy)
 		}
 	}
 
+	ret = eusb2_repeater_set_babble_tmr(rptr, rptr->mode);
+	if (ret)
+		goto err_disable;
+
 	/* Wait for status OK */
 	ret = regmap_read_poll_timeout(regmap, base + EUSB2_RPTR_STATUS, poll_val,
 				       poll_val & RPTR_OK, 10, 5);
 	if (ret)
 		dev_err(rptr->dev, "initialization timed-out\n");
+
+	return ret;
+
+err_disable:
+	regmap_write(regmap, base + EUSB2_EN_CTL1, 0);
+	regulator_bulk_disable(rptr->cfg->num_vregs, rptr->vregs);
 
 	return ret;
 }
@@ -198,6 +240,7 @@ static int eusb2_repeater_set_mode(struct phy *phy,
 	struct eusb2_repeater *rptr = phy_get_drvdata(phy);
 	struct regmap *regmap = rptr->regmap;
 	u32 base = rptr->base;
+	int ret;
 
 	switch (mode) {
 	case PHY_MODE_USB_HOST:
@@ -208,8 +251,20 @@ static int eusb2_repeater_set_mode(struct phy *phy,
 		 */
 		regmap_write(regmap, base + EUSB2_FORCE_EN_5, F_CLK_19P2M_EN);
 		regmap_write(regmap, base + EUSB2_FORCE_VAL_5, V_CLK_19P2M_EN);
+
+		ret = eusb2_repeater_set_babble_tmr(rptr, mode);
+		if (ret)
+			return ret;
 		break;
 	case PHY_MODE_USB_DEVICE:
+		/*
+		 * LS/FS babble detection must not be enabled in HS peripheral
+		 * mode; disable it before applying the device mode workaround.
+		 */
+		ret = eusb2_repeater_set_babble_tmr(rptr, mode);
+		if (ret)
+			return ret;
+
 		/*
 		 * In device mode clear host mode related workaround as there
 		 * is no repeater reset available, and enable/disable of
@@ -222,6 +277,8 @@ static int eusb2_repeater_set_mode(struct phy *phy,
 	default:
 		return -EINVAL;
 	}
+
+	rptr->mode = mode;
 
 	return 0;
 }
@@ -272,6 +329,25 @@ static int eusb2_repeater_probe(struct platform_device *pdev)
 		return ret;
 
 	rptr->base = res;
+
+	/*
+	 * The babble timer only exists on Barrington V2 silicon. Its revision
+	 * register is an always-on SPMI peripheral register, so detect the
+	 * silicon revision here, once per instance - a board may have several
+	 * SMB2370 repeaters of differing revisions.
+	 */
+	if (rptr->cfg->babble_tmr) {
+		unsigned int rev;
+
+		ret = regmap_read(rptr->regmap, rptr->base + EUSB2_REVISION1, &rev);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to read eUSB2 revision\n");
+
+		rptr->has_babble_tmr = (rev == EUSB2_REV_BARRINGTON_V2);
+		dev_dbg(dev, "eUSB2 revision 0x%02x, babble timer %s\n",
+			rev, rptr->has_babble_tmr ? "present" : "absent");
+	}
 
 	ret = eusb2_repeater_init_vregs(rptr);
 	if (ret < 0) {
