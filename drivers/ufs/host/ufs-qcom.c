@@ -188,7 +188,7 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 
 	host->ice = ice;
 
-	err = qcom_ice_enable(host->ice);
+	err = qcom_ice_resume(host->ice);
 	if (err) {
 		dev_err(dev, "Failed to enable ICE: %d\n", err);
 		return err;
