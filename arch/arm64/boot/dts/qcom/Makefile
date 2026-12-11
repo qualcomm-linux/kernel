@@ -633,6 +633,9 @@ dtb-$(CONFIG_ARCH_QCOM)	+= lemans-draco-evk-raspberrypi-dsi-7inch.dtbo
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-draco-evk-waveshare-dsi-8inch.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-draco-evk-waveshare-dsi-8inch.dtbo
 
+lemans-draco-evk-sd-card-dtbs := lemans-draco-evk.dtb lemans-draco-evk-sd-card.dtbo
+dtb-$(CONFIG_ARCH_QCOM)	+= lemans-draco-evk-sd-card.dtb
+
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-evk-staging.dtbo
 
 dtb-$(CONFIG_ARCH_QCOM)	+= lemans-staging.dtbo
