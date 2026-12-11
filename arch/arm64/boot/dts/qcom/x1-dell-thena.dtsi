@@ -10,7 +10,8 @@
 #include <dt-bindings/input/gpio-keys.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/leds/common.h>
-#include <dt-bindings/phy/phy.h>
+#include <dt-bindings/media/video-interfaces.h>
+#include <dt-bindings/media/video-interface-devices.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 
 #include "hamoa-pmics.dtsi"
@@ -797,21 +798,12 @@
 
 &camss {
 	status = "okay";
+};
 
-	ports {
-		/*
-		 * port0 => csiphy0
-		 * port1 => csiphy1
-		 * port2 => csiphy2
-		 * port3 => csiphy4
-		 */
-		port@3 {
-			camss_csiphy4_inep0: endpoint@0 {
-				clock-lanes = <7>;
-				data-lanes = <0 1>;
-				remote-endpoint = <&ov02e10_ep>;
-			};
-		};
+&camss_csiphy4_in_port {
+	camss_csiphy4_inep: endpoint {
+		data-lanes = <1 2>;
+		remote-endpoint = <&csiphy4_out_ep>;
 	};
 };
 
@@ -832,7 +824,7 @@
 		assigned-clocks = <&camcc CAM_CC_MCLK4_CLK>;
 		assigned-clock-rates = <19200000>;
 
-		orientation = <0>; /* front facing */
+		orientation = <MEDIA_ORIENTATION_FRONT>;
 
 		avdd-supply = <&vreg_l7b_2p8>;
 		dvdd-supply = <&vreg_l7b_2p8>;
@@ -842,7 +834,7 @@
 			ov02e10_ep: endpoint {
 				data-lanes = <1 2>;
 				link-frequencies = /bits/ 64 <360000000>;
-				remote-endpoint = <&camss_csiphy4_inep0>;
+				remote-endpoint = <&csiphy4_in_ep>;
 			};
 		};
 	};
@@ -853,6 +845,20 @@
 	vdda-1p2-supply = <&vreg_l1c_1p2>;
 
 	status = "okay";
+};
+
+&csiphy4_in_port {
+	csiphy4_in_ep: endpoint {
+		bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+		data-lanes = <1 2>;
+		remote-endpoint = <&ov02e10_ep>;
+	};
+};
+
+&csiphy4_out_port {
+	csiphy4_out_ep: endpoint {
+		remote-endpoint = <&camss_csiphy4_inep>;
+	};
 };
 
 &i2c0 {
