@@ -98,6 +98,7 @@ static inline void set_dma_ops(struct device *dev,
 
 #ifdef CONFIG_DMA_CMA
 extern struct cma *dma_contiguous_default_area;
+struct cma *dma_contiguous_get_area_by_idx(unsigned int idx);
 
 static inline struct cma *dev_get_cma_area(struct device *dev)
 {
@@ -152,6 +153,11 @@ static inline void dma_free_contiguous(struct device *dev, struct page *page,
 		size_t size)
 {
 	__free_pages(page, get_order(size));
+}
+
+static inline struct cma *dma_contiguous_get_area_by_idx(unsigned int idx)
+{
+	return NULL;
 }
 #endif /* CONFIG_DMA_CMA*/
 
