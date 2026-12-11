@@ -584,6 +584,14 @@ static int msm_dp_irq_hpd_handle(struct msm_dp_display_private *dp)
 			dp->msm_dp_display.connector_type,
 			dp->link->sink_count);
 
+	/* IRQ_HPD handling accesses the sink over AUX; require an active PHY. */
+	if (!dp->phy_initialized) {
+		drm_dbg_dp(dp->drm_dev,
+			"skip IRQ_HPD: plugged=%d phy_initialized=%d\n",
+			dp->plugged, dp->phy_initialized);
+		return 0;
+	}
+
 	if (dp->msm_dp_display.mst_active) {
 		msm_dp_mst_display_hpd_irq(&dp->msm_dp_display);
 		return 0;
@@ -1040,6 +1048,15 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
 		return status;
 
 	guard(mutex)(&priv->plugged_lock);
+
+	if (!dp->is_edp && !priv->phy_initialized) {
+		status = priv->plugged ? connector_status_connected :
+					connector_status_disconnected;
+		drm_dbg_dp(dp->drm_dev,
+			"detect skipped: external DP PHY is off, plugged=%d\n",
+			priv->plugged);
+		return status;
+	}
 
 	ret = pm_runtime_resume_and_get(&dp->pdev->dev);
 	if (ret) {
