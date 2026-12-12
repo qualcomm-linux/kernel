@@ -5,6 +5,7 @@
 #include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-map-ops.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma-resv.h>
 #include <linux/idr.h>
@@ -42,6 +43,21 @@
  * only one session.
  */
 #define FASTRPC_DUP_SESSIONS	4
+/*
+ * SID pooling (CDSP only). The CBs are ordered by their "reg" value: the
+ * first FASTRPC_RESERVED_CBS keep one process per CB, for the root and signed
+ * PDs (any of them may take any of these CBs), and the rest are pooled and
+ * shared by unsigned PDs.
+ */
+#define FASTRPC_RESERVED_CBS	3
+/* Pooling stays off if fewer CBs than this would be left for the pool */
+#define FASTRPC_MIN_POOL_CBS	2
+/*
+ * DSP attribute that is present only on firmware which has the security
+ * change needed for SID pooling.
+ */
+#define ROOTPD_RPC_HEAP_SUPPORT	131
+
 #define FASTRPC_MAX_VMIDS	16
 #define FASTRPC_ALIGN		128
 #define FASTRPC_MAX_FDLIST	16
@@ -3210,6 +3226,101 @@ static int fastrpc_device_register(struct device *dev, struct fastrpc_channel_ct
 	return err;
 }
 
+static int fastrpc_sess_cmp(const void *a, const void *b)
+{
+	const struct fastrpc_session_ctx *sa = a, *sb = b;
+
+	return cmp_int(sa->sid, sb->sid);
+}
+
+/*
+ * Decide whether the CBs of this channel are pooled, and give them their roles.
+ *
+ * Pooling is for the CDSP only, and only when the DSP firmware reports the
+ * ROOTPD_RPC_HEAP_SUPPORT attribute, which is present only on firmware that has
+ * the security change SID pooling needs. If the attribute is absent, zero, or the
+ * capability query failed, nothing changes and every CB stays classic.
+ *
+ * The CBs are ordered by "reg" (the SID). The first FASTRPC_RESERVED_CBS keep one
+ * process per CB, whether it is the root PD or a signed PD, and the rest form
+ * the pool. A request on the pool is tried on its CBs in this order, from the
+ * first one. Pooling stays off if fewer than FASTRPC_MIN_POOL_CBS would be left.
+ *
+ * This runs once, from the capability worker, before the device nodes are
+ * registered: no file exists yet, so nothing can be using a session.
+ *
+ * It is not run again. If the probe-time capability query fails or times out,
+ * pooling stays off until the next probe, even if a later on-demand query
+ * succeeds: the roles of the CBs cannot change once files hold sessions, so a
+ * late decision would not reach them anyway.
+ */
+static void fastrpc_pool_setup(struct fastrpc_channel_ctx *cctx, struct device *rdev)
+{
+	struct fastrpc_session_ctx *sess;
+	int i, nreserved = FASTRPC_RESERVED_CBS;
+	unsigned long flags;
+	bool active = false;
+
+	if (cctx->domain_id != CDSP_DOMAIN_ID)
+		return;
+
+	spin_lock_irqsave(&cctx->lock, flags);
+
+	/*
+	 * Only firmware that reports ROOTPD_RPC_HEAP_SUPPORT has the security
+	 * change SID pooling needs. Without it, or if the capability query
+	 * failed, every CB stays dedicated.
+	 */
+	if (!cctx->valid_attributes || !cctx->dsp_attributes[ROOTPD_RPC_HEAP_SUPPORT]) {
+		dev_info(rdev, "SID pooling not enabled: the DSP does not report support\n");
+		goto unlock;
+	}
+
+	if (cctx->sesscount - nreserved < FASTRPC_MIN_POOL_CBS) {
+		dev_info(rdev, "SID pooling not enabled: only %d CBs\n",
+			 cctx->sesscount);
+		goto unlock;
+	}
+
+	sort(cctx->session, cctx->sesscount, sizeof(cctx->session[0]),
+	     fastrpc_sess_cmp, NULL);
+
+	/*
+	 * The pooled session shares a single device-less fl->sctx across every
+	 * pooled CB, but each buffer is still allocated against its own CB's
+	 * real device, so coherency is correct per buffer either way. Still,
+	 * mixing dma-coherent and non-coherent CBs in the same pool would be a
+	 * surprising platform description; refuse to pool rather than guess.
+	 */
+	for (i = nreserved + 1; i < cctx->sesscount; i++) {
+		if (dev_is_dma_coherent(cctx->session[i].dev) !=
+		    dev_is_dma_coherent(cctx->session[nreserved].dev)) {
+			dev_info(rdev, "SID pooling not enabled: the pooled CBs differ in dma-coherent\n");
+			goto unlock;
+		}
+	}
+
+	for (i = 0; i < cctx->sesscount; i++) {
+		sess = &cctx->session[i];
+
+		if (i < nreserved)
+			sess->role = FASTRPC_CB_DEDICATED;
+		else
+			sess->role = FASTRPC_CB_POOLED;
+	}
+
+	cctx->pool_sess.valid = true;
+	cctx->sid_pooling_active = true;
+	active = true;
+
+unlock:
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	if (active)
+		dev_info(rdev, "SID pooling enabled: %d pooled CBs\n",
+			 cctx->sesscount - nreserved);
+}
+
 static int fastrpc_register_devices(struct fastrpc_channel_ctx *cctx,
 				    struct rpmsg_device *rpdev)
 {
@@ -3405,6 +3516,13 @@ err_cleanup_register:
 	fastrpc_user_put(fl);
 
 register_devices:
+	/*
+	 * Decide about SID pooling once, now that the capabilities are cached
+	 * (or known to be missing) and the query's session has been released.
+	 * It must happen before the device nodes appear.
+	 */
+	fastrpc_pool_setup(cctx, rdev);
+
 	if (fastrpc_register_devices(cctx, rpdev))
 		dev_err(rdev, "failed to register device nodes\n");
 }
