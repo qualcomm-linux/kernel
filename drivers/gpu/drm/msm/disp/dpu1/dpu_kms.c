@@ -472,7 +472,10 @@ static int dpu_kms_check_mode_changed(struct msm_kms *kms, struct drm_atomic_com
 	return 0;
 }
 
-/* Record which commit releases an SSPP, for dpu_kms_prepare_commit(). */
+/*
+ * Record which commit releases an SSPP, and which CRTC hands one over to another
+ * within this commit.
+ */
 static int dpu_kms_atomic_commit_setup(struct msm_kms *kms, struct drm_atomic_commit *state)
 {
 	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
@@ -494,6 +497,7 @@ static int dpu_kms_atomic_commit_setup(struct msm_kms *kms, struct drm_atomic_co
 	for (i = 0; i < ARRAY_SIZE(new_global_state->sspp_to_crtc_id); i++) {
 		u32 old_id = old_global_state->sspp_to_crtc_id[i];
 		u32 new_id = new_global_state->sspp_to_crtc_id[i];
+		u32 donor_mask = 0;
 
 		if (old_id == new_id)
 			continue;
@@ -510,14 +514,17 @@ static int dpu_kms_atomic_commit_setup(struct msm_kms *kms, struct drm_atomic_co
 		/* Async commits signal hw_done too early, before the flush. */
 		state->legacy_cursor_update = false;
 
-		/* Handed over within this commit: no earlier one to wait for. */
-		if (new_id)
-			continue;
-
-		for_each_new_crtc_in_state(state, crtc, crtc_state, j)
-			if (crtc->base.id == old_id)
-				new_global_state->sspp_release_commit[i] =
-					drm_crtc_commit_get(crtc_state->commit);
+		/* CRTCs are checked in order, so the old owner comes first. */
+		for_each_new_crtc_in_state(state, crtc, crtc_state, j) {
+			if (crtc->base.id == old_id) {
+				donor_mask = drm_crtc_mask(crtc);
+				if (!new_id)
+					new_global_state->sspp_release_commit[i] =
+						drm_crtc_commit_get(crtc_state->commit);
+			} else if (crtc->base.id == new_id) {
+				to_dpu_crtc_state(crtc_state)->sspp_donor_mask |= donor_mask;
+			}
+		}
 	}
 
 	return 0;
@@ -567,20 +574,6 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms, struct drm_atomic_commit
 					"[PLANE:%d:%s] timed out waiting for %s to be released\n",
 					plane->base.id, plane->name, sspp->cap->name);
 		}
-	}
-}
-
-static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
-{
-	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
-	struct drm_crtc *crtc;
-
-	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
-		if (!crtc->state->active)
-			continue;
-
-		trace_dpu_kms_commit(DRMID(crtc));
-		dpu_crtc_commit_kickoff(crtc);
 	}
 }
 
@@ -645,6 +638,26 @@ static void dpu_kms_wait_flush(struct msm_kms *kms, unsigned crtc_mask)
 
 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
 		dpu_kms_wait_for_commit_done(kms, crtc);
+}
+
+static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
+{
+	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	struct drm_crtc *crtc;
+
+	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
+		if (!crtc->state->active)
+			continue;
+
+		/*
+		 * Let CRTCs that hand over an SSPP to this one latch first. They
+		 * have a lower index, so they have been flushed already.
+		 */
+		dpu_kms_wait_flush(kms, to_dpu_crtc_state(crtc->state)->sspp_donor_mask);
+
+		trace_dpu_kms_commit(DRMID(crtc));
+		dpu_crtc_commit_kickoff(crtc);
+	}
 }
 
 static const char *dpu_vsync_sources[] = {
