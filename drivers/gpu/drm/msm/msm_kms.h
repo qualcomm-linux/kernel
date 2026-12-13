@@ -72,6 +72,15 @@ struct msm_kms_funcs {
 	int (*check_mode_changed)(struct msm_kms *kms, struct drm_atomic_commit *state);
 
 	/**
+	 * @atomic_commit_setup:
+	 *
+	 * Track dependencies on resources shared between CRTCs.  Called before
+	 * the state is swapped, with the locks held and the CRTC commits
+	 * allocated.  Optional.
+	 */
+	int (*atomic_commit_setup)(struct msm_kms *kms, struct drm_atomic_commit *state);
+
+	/**
 	 * Prepare for atomic commit.  This is called after any previous
 	 * (async or otherwise) commit has completed.
 	 */
