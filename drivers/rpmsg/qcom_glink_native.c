@@ -69,6 +69,7 @@ struct glink_defer_cmd {
  * @size: size of the original intent (do not modify)
  * @reuse: To mark if the intent can be reused after first use
  * @in_use: To mark if intent is already in use for the channel
+ * @advertised: To mark if intent has been advertised to the remote
  * @offset: next write offset (initially 0)
  * @node:	list node
  */
@@ -78,6 +79,7 @@ struct glink_core_rx_intent {
 	size_t size;
 	bool reuse;
 	bool in_use;
+	bool advertised;
 	u32 offset;
 
 	struct list_head node;
@@ -159,6 +161,8 @@ enum {
  * @intent_req_result: Result of intent request
  * @intent_received: flag indicating that an intent has been received
  * @intent_req_wq: wait queue for intent_req signalling
+ * @ready_lock:	serialises @channel_ready and advertising held back intents
+ * @channel_ready: the endpoint can receive, so intents may be advertised
  */
 struct glink_channel {
 	struct rpmsg_endpoint ept;
@@ -191,6 +195,9 @@ struct glink_channel {
 	int intent_req_result;
 	bool intent_received;
 	wait_queue_head_t intent_req_wq;
+
+	struct mutex ready_lock;
+	bool channel_ready;
 };
 
 #define to_glink_channel(_ept) container_of(_ept, struct glink_channel, ept)
@@ -235,6 +242,7 @@ static struct glink_channel *qcom_glink_alloc_channel(struct qcom_glink *glink,
 	spin_lock_init(&channel->recv_lock);
 	spin_lock_init(&channel->intent_lock);
 	mutex_init(&channel->intent_req_lock);
+	mutex_init(&channel->ready_lock);
 
 	channel->glink = glink;
 	channel->name = kstrdup(name, GFP_KERNEL);
@@ -728,6 +736,21 @@ static int qcom_glink_advertise_intent(struct qcom_glink *glink,
 		__le32 liid;
 	} __packed;
 	struct command cmd;
+	unsigned long flags;
+
+	/*
+	 * Mark the intent before sending it: once the remote has it, the remote
+	 * can use it and it can be freed. With wait set, qcom_glink_tx() only
+	 * fails after abort_tx is set, when the transport is going away and the
+	 * intent will never be used.
+	 */
+	spin_lock_irqsave(&channel->intent_lock, flags);
+	if (intent->advertised) {
+		spin_unlock_irqrestore(&channel->intent_lock, flags);
+		return 0;
+	}
+	intent->advertised = true;
+	spin_unlock_irqrestore(&channel->intent_lock, flags);
 
 	cmd.id = cpu_to_le16(GLINK_CMD_INTENT);
 	cmd.lcid = cpu_to_le16(channel->lcid);
@@ -827,6 +850,29 @@ static void qcom_glink_handle_rx_done(struct qcom_glink *glink,
 	}
 }
 
+/* The endpoint can receive, so advertise the intents held back so far */
+static void qcom_glink_channel_ready(struct qcom_glink *glink,
+				     struct glink_channel *channel)
+{
+	struct glink_core_rx_intent *intent;
+	unsigned long flags;
+	int iid;
+
+	mutex_lock(&channel->ready_lock);
+	channel->channel_ready = true;
+
+	spin_lock_irqsave(&channel->intent_lock, flags);
+	idr_for_each_entry(&channel->liids, intent, iid) {
+		if (!intent->reuse && !intent->advertised) {
+			spin_unlock_irqrestore(&channel->intent_lock, flags);
+			qcom_glink_advertise_intent(glink, channel, intent);
+			spin_lock_irqsave(&channel->intent_lock, flags);
+		}
+	}
+	spin_unlock_irqrestore(&channel->intent_lock, flags);
+	mutex_unlock(&channel->ready_lock);
+}
+
 /**
  * qcom_glink_handle_intent_req() - Receive a request for rx_intent
  *					    from remote side
@@ -857,9 +903,18 @@ static void qcom_glink_handle_intent_req(struct qcom_glink *glink,
 		return;
 	}
 
+	/*
+	 * Data sent before the endpoint can receive would be acked and
+	 * dropped, so until then grant the request but hold the intent back.
+	 * ready_lock keeps qcom_glink_channel_ready() from advertising the new
+	 * intent, which the remote could then consume and free, while it is
+	 * still used here.
+	 */
+	mutex_lock(&channel->ready_lock);
 	intent = qcom_glink_alloc_intent(glink, channel, size, false);
-	if (intent)
+	if (intent && channel->channel_ready)
 		qcom_glink_advertise_intent(glink, channel, intent);
+	mutex_unlock(&channel->ready_lock);
 
 	qcom_glink_send_intent_req_ack(glink, channel, !!intent);
 }
@@ -1323,6 +1378,7 @@ static struct rpmsg_endpoint *qcom_glink_create_ept(struct rpmsg_device *rpdev,
 									chinfo)
 {
 	struct glink_channel *parent = to_glink_channel(rpdev->ept);
+	const struct rpmsg_driver *rpdrv = NULL;
 	struct glink_channel *channel;
 	struct qcom_glink *glink = parent->glink;
 	struct rpmsg_endpoint *ept;
@@ -1359,6 +1415,16 @@ static struct rpmsg_endpoint *qcom_glink_create_ept(struct rpmsg_device *rpdev,
 	ept->priv = priv;
 	ept->ops = &glink_endpoint_ops;
 
+	/*
+	 * rpmsg_dev_probe() calls announce_create() after the driver's probe(),
+	 * but only for the endpoint it creates for a driver with a callback.
+	 * Any other endpoint can receive now.
+	 */
+	if (rpdev->dev.driver)
+		rpdrv = to_rpmsg_driver(rpdev->dev.driver);
+	if (parent != channel || !rpdrv || !rpdrv->callback)
+		qcom_glink_channel_ready(glink, channel);
+
 	return ept;
 }
 
@@ -1377,6 +1443,9 @@ static int qcom_glink_announce_create(struct rpmsg_device *rpdev)
 
 	if (glink->intentless || !completion_done(&channel->open_ack))
 		return 0;
+
+	/* The driver's probe() has returned, so its callback can take data */
+	qcom_glink_channel_ready(glink, channel);
 
 	prop = of_find_property(np, "qcom,intents", NULL);
 	if (prop) {
@@ -1419,9 +1488,18 @@ static void qcom_glink_destroy_ept(struct rpmsg_endpoint *ept)
 	struct qcom_glink *glink = channel->glink;
 	unsigned long flags;
 
+	/*
+	 * Hold intents back again, in case the channel is opened again. Do it
+	 * before clearing the callback, so that no new intent is offered to an
+	 * endpoint that can no longer receive.
+	 */
+	mutex_lock(&channel->ready_lock);
+	channel->channel_ready = false;
+
 	spin_lock_irqsave(&channel->recv_lock, flags);
 	channel->ept.cb = NULL;
 	spin_unlock_irqrestore(&channel->recv_lock, flags);
+	mutex_unlock(&channel->ready_lock);
 
 	qcom_glink_send_close_req(glink, channel);
 }
