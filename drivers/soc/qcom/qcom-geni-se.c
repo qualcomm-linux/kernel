@@ -1585,10 +1585,11 @@ int geni_load_se_firmware(struct geni_se *se, enum geni_se_protocol_type protoco
 	if (protocol == GENI_SE_UART)
 		mode = GENI_SE_FIFO;
 
-	ret = request_firmware(&fw, fw_name, se->dev);
+	ret = firmware_request_nowarn(&fw, fw_name, se->dev);
 	if (ret) {
 		if (ret == -ENOENT)
-			return -EPROBE_DEFER;
+			return dev_err_probe(se->dev, -EPROBE_DEFER,
+					     "Firmware '%s' is not available\n", fw_name);
 
 		dev_err(se->dev, "Failed to request firmware '%s' for protocol %d: ret: %d\n",
 			fw_name, protocol, ret);
