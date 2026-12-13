@@ -723,19 +723,19 @@ static int ath11k_ahb_map_service_to_pipe(struct ath11k_base *ab, u16 service_id
 static int ath11k_ahb_hif_suspend(struct ath11k_base *ab)
 {
 	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+	bool may_wakeup = device_may_wakeup(ab->dev);
 	u32 wake_irq;
 	u32 value = 0;
 	int ret;
 
-	if (!device_may_wakeup(ab->dev))
-		return -EPERM;
-
 	wake_irq = ab->irq_num[ATH11K_PCI_IRQ_CE0_OFFSET + ATH11K_PCI_CE_WAKE_IRQ];
 
-	ret = enable_irq_wake(wake_irq);
-	if (ret) {
-		ath11k_err(ab, "failed to enable wakeup irq :%d\n", ret);
-		return ret;
+	if (may_wakeup) {
+		ret = enable_irq_wake(wake_irq);
+		if (ret) {
+			ath11k_err(ab, "failed to enable wakeup irq: %d\n", ret);
+			return ret;
+		}
 	}
 
 	value = u32_encode_bits(ab_ahb->smp2p_info.seq_no++,
@@ -747,6 +747,8 @@ static int ath11k_ahb_hif_suspend(struct ath11k_base *ab)
 					  ATH11K_AHB_SMP2P_SMEM_VALUE_MASK, value);
 	if (ret) {
 		ath11k_err(ab, "failed to send smp2p power save enter cmd :%d\n", ret);
+		if (may_wakeup)
+			disable_irq_wake(wake_irq);
 		return ret;
 	}
 
@@ -762,15 +764,14 @@ static int ath11k_ahb_hif_resume(struct ath11k_base *ab)
 	u32 value = 0;
 	int ret;
 
-	if (!device_may_wakeup(ab->dev))
-		return -EPERM;
-
 	wake_irq = ab->irq_num[ATH11K_PCI_IRQ_CE0_OFFSET + ATH11K_PCI_CE_WAKE_IRQ];
 
-	ret = disable_irq_wake(wake_irq);
-	if (ret) {
-		ath11k_err(ab, "failed to disable wakeup irq: %d\n", ret);
-		return ret;
+	if (device_may_wakeup(ab->dev)) {
+		ret = disable_irq_wake(wake_irq);
+		if (ret) {
+			ath11k_err(ab, "failed to disable wakeup irq: %d\n", ret);
+			return ret;
+		}
 	}
 
 	reinit_completion(&ab->wow.wakeup_completed);
@@ -1345,10 +1346,48 @@ free_resources:
 	ath11k_ahb_free_resources(ab);
 }
 
+static __maybe_unused int ath11k_ahb_pm_suspend(struct device *dev)
+{
+	struct ath11k_base *ab = dev_get_drvdata(dev);
+	int ret;
+
+	if (!ab->hw_params.supports_suspend)
+		return 0;
+
+	ret = ath11k_core_suspend(ab);
+	if (ret)
+		ath11k_warn(ab, "failed to suspend core: %d\n", ret);
+
+	return 0;
+}
+
+static __maybe_unused int ath11k_ahb_pm_resume(struct device *dev)
+{
+	struct ath11k_base *ab = dev_get_drvdata(dev);
+	int ret;
+
+	if (!ab->hw_params.supports_suspend)
+		return 0;
+
+	ret = ath11k_core_resume(ab);
+	if (ret)
+		ath11k_warn(ab, "failed to resume core: %d\n", ret);
+
+	return ret;
+}
+
+static const struct dev_pm_ops __maybe_unused ath11k_ahb_pm_ops = {
+	.suspend = ath11k_ahb_pm_suspend,
+	.resume = ath11k_ahb_pm_resume,
+};
+
 static struct platform_driver ath11k_ahb_driver = {
 	.driver = {
 		.name = "ath11k",
 		.of_match_table = ath11k_ahb_of_match,
+#ifdef CONFIG_PM
+		.pm = &ath11k_ahb_pm_ops,
+#endif
 	},
 	.probe = ath11k_ahb_probe,
 	.remove = ath11k_ahb_remove,
