@@ -88,3 +88,8 @@
 		bias-disable;
 	};
 };
+
+&touchscreen {
+	status = "disabled";
+};
+
