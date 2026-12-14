@@ -5,6 +5,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 
 #include "shikra.dtsi"
@@ -14,6 +15,18 @@
 / {
 	aliases {
 		serial1 = &uart8;
+	};
+
+	vreg_touch_3p3: regulator-touch-3p3 {
+		compatible = "regulator-fixed";
+		regulator-name = "touch_panel_extavdd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 63 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <233>;
+		pinctrl-0 = <&touch_power_en>;
+		pinctrl-names = "default";
 	};
 
 	gpio-key {
@@ -185,6 +198,22 @@
 				regulator-name = "vreg_pmu_ch1";
 			};
 		};
+	};
+};
+
+&i2c4 {
+	status = "okay";
+
+	touchscreen: touchscreen@5d {
+		compatible = "goodix,gt911";
+		reg = <0x5d>;
+		interrupts-extended = <&tlmm 85 IRQ_TYPE_EDGE_FALLING>;
+		irq-gpios = <&tlmm 85 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 76 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&touch_int &touch_reset>;
+		pinctrl-names = "default";
+		AVDD28-supply = <&vreg_touch_3p3>;
+		status = "disabled";
 	};
 };
 
@@ -430,6 +459,27 @@
 };
 
 &tlmm {
+	touch_power_en: touch-power-en-state {
+		pins = "gpio63";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	touch_reset: touch-reset-state {
+		pins = "gpio76";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	touch_int: touch-int-state {
+		pins = "gpio85";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	sw_ctrl_default: sw-ctrl-default-state {
 		pins = "gpio88";
 		function = "gpio";
