@@ -117,10 +117,19 @@ struct msm_dump_entry {
 	uint64_t addr;
 };
 
+struct msm_dump_entry_wp {
+	uint32_t id;
+	char name[32];
+	uint32_t type;
+	uint64_t addr;
+	uint64_t instance_id;
+};
+
 struct dump_item {
 	u32		dump_id;
 	size_t		size;
 	const char	*name;
+	u32		instance_id;
 };
 
 struct dump_table {
@@ -128,6 +137,7 @@ struct dump_table {
 	u32			num_of_items;
 	phys_addr_t		imem_base;
 	resource_size_t		imem_size;
+	bool			entry_wp;
 };
 
 #if IS_ENABLED(CONFIG_QCOM_MEMORY_DUMP_V2)
