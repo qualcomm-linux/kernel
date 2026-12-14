@@ -35,6 +35,7 @@
 /delete-node/ &cpu_pd16;
 /delete-node/ &cpu_pd17;
 /delete-node/ &cti_wpss;
+/delete-node/ &gpu_opp_table;
 /delete-node/ &pcie3_phy;
 /delete-node/ &pcie3a;
 /delete-node/ &etm12;
@@ -160,6 +161,116 @@
 
 &gpu {
 	compatible = "qcom,adreno-44060000", "qcom,adreno";
+
+	gpu_opp_table: opp-table {
+		compatible = "operating-points-v2-adreno",
+			     "operating-points-v2";
+
+		opp-310000000 {
+			opp-hz = /bits/ 64 <310000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_D1>;
+			opp-peak-kBps = <2136719>;
+			opp-supported-hw = <0xf>;
+			/* ACD is disabled */
+		};
+
+		opp-410000000 {
+			opp-hz = /bits/ 64 <410000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+			opp-peak-kBps = <5285156>;
+			opp-supported-hw = <0xf>;
+			/* ACD is disabled */
+		};
+
+		opp-572000000 {
+			opp-hz = /bits/ 64 <572000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
+			opp-peak-kBps = <6074219>;
+			opp-supported-hw = <0xf>;
+			qcom,opp-acd-level = <0xe02d5ffd>;
+		};
+
+		opp-760000000 {
+			opp-hz = /bits/ 64 <760000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
+			opp-peak-kBps = <8171875>;
+			opp-supported-hw = <0xf>;
+			qcom,opp-acd-level = <0xc0285ffd>;
+		};
+
+		opp-820000000 {
+			opp-hz = /bits/ 64 <820000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
+			opp-peak-kBps = <8171875>;
+			opp-supported-hw = <0xf>;
+			qcom,opp-acd-level = <0xa82e5ffd>;
+		};
+
+		opp-915000000 {
+			opp-hz = /bits/ 64 <915000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
+			opp-peak-kBps = <12449219>;
+			opp-supported-hw = <0xf>;
+			qcom,opp-acd-level = <0x882c5ffd>;
+		};
+
+		opp-1070000000 {
+			opp-hz = /bits/ 64 <1070000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
+			opp-peak-kBps = <12449219>;
+			opp-supported-hw = <0xf>;
+			qcom,opp-acd-level = <0xa82a5ffd>;
+		};
+
+		opp-1185000000 {
+			opp-hz = /bits/ 64 <1185000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO>;
+			opp-peak-kBps = <14398438>;
+			opp-supported-hw = <0xf>;
+			qcom,opp-acd-level = <0x882a5ffd>;
+		};
+
+		opp-1350000000-0 {
+			opp-hz = /bits/ 64 <1350000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+			opp-peak-kBps = <16500000>;
+			opp-supported-hw = <0x7>;
+			qcom,opp-acd-level = <0x882a5ffd>;
+		};
+
+		/* Only applicable for SKUs which has 1350MHz as Fmax */
+		opp-1350000000-1 {
+			opp-hz = /bits/ 64 <1350000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+			opp-peak-kBps = <18597657>;
+			opp-supported-hw = <0x8>;
+			qcom,opp-acd-level = <0x882a5ffd>;
+		};
+
+		opp-1550000000 {
+			opp-hz = /bits/ 64 <1550000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L3>;
+			opp-peak-kBps = <18597657>;
+			opp-supported-hw = <0x7>;
+			qcom,opp-acd-level = <0x88295ffd>;
+		};
+
+		opp-1700000000 {
+			opp-hz = /bits/ 64 <1700000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L4>;
+			opp-peak-kBps = <18597657>;
+			opp-supported-hw = <0x7>;
+			qcom,opp-acd-level = <0xa8285ffd>;
+		};
+
+		opp-1850000000 {
+			opp-hz = /bits/ 64 <1850000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L5>;
+			opp-peak-kBps = <18597657>;
+			opp-supported-hw = <0x3>;
+			qcom,opp-acd-level = <0x88285ffd>;
+		};
+	};
 };
 
 &hsc_noc {
