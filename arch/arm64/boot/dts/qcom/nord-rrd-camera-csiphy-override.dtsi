@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ *
+ * RRD (IQ10 Robotics Reference Design) CSI-PHY remap for the Nord GMSL
+ * camera deserializers.
+ *
+ * nord-camera-sensor.dtsi is shared, unmodified, by both
+ * nord-ride-embedded-camx.dtso (RideSX-3) and nord-rrd-camx.dtso (RRD).
+ * It defines 5 GMSL deserializer slots with a generic identity-mapped
+ * csiphy-sd-index:
+ *
+ *   deser0 (&cam_cci0, cci-master=0) -> csiphy-sd-index = <0>  (CSI0)
+ *   deser1 (&cam_cci0, cci-master=1) -> csiphy-sd-index = <1>  (CSI1)
+ *   deser2 (&cam_cci1, cci-master=0) -> csiphy-sd-index = <2>  (CSI2)
+ *   deser3 (&cam_cci1, cci-master=1) -> csiphy-sd-index = <3>  (CSI3)
+ *   deser4 (&cam_cci2, cci-master=0) -> csiphy-sd-index = <4>  (CSI4)
+ *
+ * RideSX-3 wires its 3 populated deserializers DES0/1/2 to CSI0/1/2,
+ * matching these defaults exactly, so it needs no override.
+ *
+ * RRD wires its 3 populated deserializers differently:
+ *
+ *   DES0 (U3) -> CSI2   (not the default CSI0)
+ *   DES1 (U4) -> CSI1   (matches the default -- no change)
+ *   DES2 (U5) -> CSI4   (not the default CSI2)
+ *
+ * This file overrides csiphy-sd-index on deser0/deser2 and their 4
+ * sensor children each (8 nodes total). deser1 and its sensors are
+ * untouched because the default already matches RRD's wiring.
+ */
+
+#include "nord-camera-sensor.dtsi"
+
+&cam_cci0 {
+	/* RRD DES0 (U3): default was csiphy-sd-index=0 (CSI0). */
+	qcom,cam-gmsl-deserializer0 {
+		csiphy-sd-index = <2>;
+	};
+
+	qcom,cam-gmsl-sensor0 {
+		csiphy-sd-index = <2>;
+	};
+
+	qcom,cam-gmsl-sensor1 {
+		csiphy-sd-index = <2>;
+	};
+
+	qcom,cam-gmsl-sensor2 {
+		csiphy-sd-index = <2>;
+	};
+
+	qcom,cam-gmsl-sensor3 {
+		csiphy-sd-index = <2>;
+	};
+
+	/*
+	 * RRD DES1 (U4): default csiphy-sd-index=1 (CSI1) already matches
+	 * the RRD schematic -- qcom,cam-gmsl-deserializer1 and its
+	 * sensor4..sensor7 children are intentionally left unmodified.
+	 */
+};
+
+&cam_cci1 {
+	/* RRD DES2 (U5): default was csiphy-sd-index=2 (CSI2). */
+	qcom,cam-gmsl-deserializer2 {
+		csiphy-sd-index = <4>;
+	};
+
+	qcom,cam-gmsl-sensor8 {
+		csiphy-sd-index = <4>;
+	};
+
+	qcom,cam-gmsl-sensor9 {
+		csiphy-sd-index = <4>;
+	};
+
+	qcom,cam-gmsl-sensor10 {
+		csiphy-sd-index = <4>;
+	};
+
+	qcom,cam-gmsl-sensor11 {
+		csiphy-sd-index = <4>;
+	};
+
+	/*
+	 * deser3 (CCI1, master1, csiphy-sd-index=3) is not physically
+	 * populated on either RideSX-3 or RRD -- left untouched.
+	 */
+};
