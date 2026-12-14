@@ -1074,6 +1074,13 @@
 		drive-strength = <2>;
 		bias-pull-up;
 	};
+
+	usb1-hub-vbus-det-hog {
+		gpio-hog;
+		gpios = <169 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "usb1-hub-vbus-det";
+	};
 };
 
 &uart4 {
