@@ -6,16 +6,6 @@
 /dts-v1/;
 /plugin/;
 
-/ {
-	vreg_s2s: regulator-vreg-s2s {
-		compatible = "regulator-fixed";
-		regulator-name = "regulator-s2s";
-
-		regulator-min-microvolt = <1800000>;
-		regulator-max-microvolt = <1800000>;
-	};
-};
-
 &sdhc_1 {
 	vmmc-supply = <&vreg_l8a>;
 	vqmmc-supply = <&vreg_s2s>;
