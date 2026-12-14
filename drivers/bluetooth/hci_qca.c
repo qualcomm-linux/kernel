@@ -2102,12 +2102,18 @@ out:
 		if (retries < MAX_INIT_RETRIES) {
 			bt_dev_warn(hdev, "Retry BT power ON:%d", retries);
 			if (hu->serdev) {
+				if (hdev->flush)
+					hdev->flush(hdev);
 				qca_port_close(hu);
 				ret = qca_port_open(hu);
 				if (ret) {
 					bt_dev_err(hdev, "failed to open port");
 					return ret;
 				}
+				flush_work(&hdev->rx_work);
+				if (cancel_work(&hdev->error_reset))
+					bt_dev_warn(hdev, "Cancel hardware error 0x%2.2x recovery on retry",
+						    hdev->hw_error_code);
 			}
 			retries++;
 			goto retry;
