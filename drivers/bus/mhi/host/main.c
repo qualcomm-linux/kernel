@@ -637,7 +637,15 @@ static int parse_xfer_event(struct mhi_controller *mhi_cntrl,
 			next_rp = tre_ring->base;
 		if (dev_rp != next_rp && !MHI_TRE_DATA_GET_CHAIN(local_rp)) {
 			dev_err(&mhi_cntrl->mhi_dev->dev,
-				"Event element points to an unexpected TRE\n");
+				"Event element points to an unexpected TRE: chan %u ev_idx %zu rp_idx %zu wp_idx %zu elements %zu ev 0x%08x 0x%08x\n",
+				mhi_chan->chan,
+				(size_t)(ev_tre - (struct mhi_ring_element *)tre_ring->base),
+				(size_t)(local_rp - (struct mhi_ring_element *)tre_ring->base),
+				(size_t)((struct mhi_ring_element *)tre_ring->wp -
+					 (struct mhi_ring_element *)tre_ring->base),
+				tre_ring->elements,
+				le32_to_cpu(event->dword[0]),
+				le32_to_cpu(event->dword[1]));
 			break;
 		}
 
