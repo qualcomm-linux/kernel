@@ -187,12 +187,19 @@
 	status = "okay";
 };
 
+&touchscreen {
+	status = "okay";
+	panel = <&panel>;
+	touchscreen-size-x = <1080>;
+	touchscreen-size-y = <1920>;
+};
+
 &mdss_dsi0 {
 	vdda-supply = <&pm4125_l5>;
 
 	status = "okay";
 
-	panel@0 {
+	panel: panel@0 {
 		compatible = "dlc,dlc0697", "ilitek,ili7807s";
 		reg = <0>;
 
