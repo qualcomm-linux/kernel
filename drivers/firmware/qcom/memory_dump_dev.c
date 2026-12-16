@@ -999,6 +999,10 @@ static int __init mem_dump_dev_init(void)
 	case 616:
 	case 709:
 	case 710:
+	/* Purwa chip IDs */
+	case 635:
+	case 711:
+	case 799:
 		ret = platform_device_add_data(mem_dump_pdev,
 				&hamoa_dump_table, sizeof(hamoa_dump_table));
 		if (ret)
