@@ -2337,7 +2337,7 @@ ath12k_wifi7_dp_rx_set_link_id_qcn9274(struct ath12k_dp_peer *dp_peer,
 				       struct ieee80211_rx_status *status)
 {
 	status->link_valid = 1;
-	status->link_id = dp_peer->hw_links[rxcb->hw_link_id];
+	status->link_id = dp_peer->link_id_map[rxcb->hw_link_id];
 }
 
 void
