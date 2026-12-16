@@ -4740,8 +4740,9 @@ static void camss_detect_legacy_phy(struct camss *camss)
 	struct device_node *remote;
 	struct device_node *ep;
 
-	/* Legacy CSIPHY description implies the provided CSIPHY resources */
-	camss->legacy_phy = !!camss->res->csiphy_res;
+	/* Legacy CSIPHY mode needs CSIPHY resources with hw_ops */
+	camss->legacy_phy = camss->res->csiphy_res &&
+			    camss->res->csiphy_res[0].csiphy.hw_ops;
 	if (!camss->legacy_phy)
 		goto done;
 
