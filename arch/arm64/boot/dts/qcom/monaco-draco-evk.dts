@@ -490,6 +490,7 @@
 		pinctrl-names = "default";
 
 		pcie@1,0 {
+			compatible = "pciclass,0604";
 			reg = <0x20800 0x0 0x0 0x0 0x0>;
 			#address-cells = <3>;
 			#size-cells = <2>;
