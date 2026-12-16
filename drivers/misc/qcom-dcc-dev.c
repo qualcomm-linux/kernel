@@ -121,6 +121,10 @@ static int __init dcc_dev_init(void)
 	case 616:
 	case 709:
 	case 710:
+	/* purwa IDs */
+	case 635:
+	case 711:
+	case 799:
 		ret = platform_device_add_data(dcc_pdev, &hamoa_pdata, sizeof(hamoa_pdata));
 		if (ret)
 			goto fail;
