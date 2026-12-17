@@ -479,6 +479,10 @@
 	status = "okay";
 };
 
+&pm4125_typec {
+	wakeup-source;
+};
+
 &sdhc_1 {
 	vmmc-supply = <&pm4125_l20>;
 	vqmmc-supply = <&pm4125_l14>;
