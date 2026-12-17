@@ -1439,7 +1439,6 @@ static bool csiphy_is_gen2(u32 version)
 	case CAMSS_8650:
 	case CAMSS_8775P:
 	case CAMSS_X1E80100:
-	case CAMSS_X1P42100:
 		ret = true;
 		break;
 	}
@@ -1500,7 +1499,6 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 		}
 		break;
 	case CAMSS_X1E80100:
-	case CAMSS_X1P42100:
 		if (c->phy_cfg == V4L2_MBUS_CSI2_DPHY) {
 			regs->lane_regs = &lane_regs_x1e80100[0];
 			regs->lane_array_size = ARRAY_SIZE(lane_regs_x1e80100);
@@ -1640,7 +1638,6 @@ static int csiphy_init(struct csiphy_device *csiphy)
 
 	switch (csiphy->camss->res->version) {
 	case CAMSS_X1E80100:
-	case CAMSS_X1P42100:
 	case CAMSS_8550:
 	case CAMSS_8650:
 		regs->offset = 0x1000;

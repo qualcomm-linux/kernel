@@ -7,13 +7,13 @@
  * Copyright (c) 2011-2015, The Linux Foundation. All rights reserved.
  * Copyright (C) 2016-2018 Linaro Ltd.
  */
-#include <dt-bindings/phy/phy.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/of.h>
+#include <linux/of_graph.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -335,32 +335,32 @@ static int csiphy_stream_on(struct csiphy_device *csiphy)
 	u8 num_lanes = lncfg->num_data;
 	const bool cphy = (lncfg->phy_cfg == V4L2_MBUS_CSI2_CPHY);
 	s64 link_freq;
-	int i;
 	int ret;
 
 	dphy_cfg = &dphy_opts.mipi_dphy;
 
-	link_freq = camss_get_link_freq(&csiphy->subdev.entity, bpp, num_lanes, cphy);
+	link_freq = camss_get_link_freq(&csiphy->subdev.entity, bpp, num_lanes,
+					cphy);
 
-	if (link_freq < 0) {
+	if (link_freq <= 0) {
 		dev_err(dev,
 			"Cannot get CSI2 transmitter's link frequency\n");
 		return -EINVAL;
 	}
 
-	phy_mipi_dphy_get_default_config_for_hsclk(link_freq, num_lanes, dphy_cfg);
-
-	/* Set clock lane id and polarity */
-	dphy_cfg->clock_lane_position = lncfg->clk.pos;
-	dphy_cfg->clock_lane_polarity = lncfg->clk.pol;
-
-	/* Set data lane_mask and lane_polarities */
-	for (i = 0; i < num_lanes; i++) {
-		dphy_cfg->lane_positions[i] = lncfg->data[i].pos;
-		dphy_cfg->lane_polarities[i] = lncfg->data[i].pol;
+	ret = phy_mipi_dphy_get_default_config_for_hsclk(link_freq, num_lanes,
+							 dphy_cfg);
+	if (ret < 0) {
+		dev_err(dev, "Invalid config for link frequency %lld\n",
+			link_freq);
+		return ret;
 	}
 
-	phy_set_mode(csiphy->phy, PHY_MODE_MIPI_DPHY);
+	ret = phy_set_mode(csiphy->phy, PHY_MODE_MIPI_DPHY);
+	if (ret) {
+		dev_err(dev, "Failed to set phy mode\n");
+		return ret;
+	}
 
 	ret = phy_configure(csiphy->phy, &dphy_opts);
 	if (ret) {
@@ -802,57 +802,61 @@ int msm_csiphy_subdev_init_legacy(struct camss *camss,
 	return ret;
 }
 
+/* Fallback to generic SDM845 compatible formats for non-legacy CSIPHYs */
+static const struct csiphy_subdev_resources csiphy_res_phy = {
+	.formats = &csiphy_formats_sdm845,
+};
+
 /*
  * msm_csiphy_subdev_init - Initialize CSIPHY device structure and resources
- * @csiphy: CSIPHY device
- * @res: CSIPHY module resources table
- * @id: CSIPHY module id
+ * @camss: CAMSS structure
+ * @port: DT port index
  *
- * Return 0 on success or a negative error code otherwise
+ * Return 0 on success or absence of link, negative error code otherwise
  */
-int msm_csiphy_subdev_init(struct camss *camss,
-			   struct csiphy_device *csiphy,
-			   const struct camss_subdev_resources *res, u8 id)
+int msm_csiphy_subdev_init(struct camss *camss, u8 port)
 {
+	const struct camss_subdev_resources *res = camss->res->csiphy_res;
+	struct csiphy_device *csiphy = &camss->csiphy[port];
 	struct device *dev = camss->dev;
-	struct of_phandle_args args;
-	int idx;
+	struct device_node *ep, *remote;
 	int ret;
 
-	snprintf(csiphy->name, ARRAY_SIZE(csiphy->name), "csiphy%d", id);
+	ep = of_graph_get_endpoint_by_regs(dev->of_node, port, -1);
+	if (!ep)
+		return 0;
 
-	idx = of_property_match_string(dev->of_node, "phy-names", csiphy->name);
-	if (idx < 0) {
-		dev_err(dev, "%s not found\n", csiphy->name);
-		return idx;
+	remote = of_graph_get_remote_port_parent(ep);
+	of_node_put(ep);
+	if (!remote)
+		return 0;
+
+	if (!of_device_is_available(remote)) {
+		of_node_put(remote);
+		return 0;
 	}
 
-	ret = of_parse_phandle_with_args(dev->of_node, "phys", "#phy-cells", idx, &args);
-	if (ret < 0) {
-		dev_err(dev, "unable to parse phys args %s\n", csiphy->name);
-		return ret;
-	}
-
-	if (!of_device_is_available(args.np))
-		goto put_np;
-
-	csiphy->phy = devm_phy_get(dev, csiphy->name);
+	csiphy->phy = devm_phy_get_by_of_node(dev, remote);
+	of_node_put(remote);
 	if (IS_ERR(csiphy->phy)) {
 		ret = PTR_ERR(csiphy->phy);
-		goto put_np;
+		goto done;
 	}
 
 	csiphy->camss = camss;
-	csiphy->id = id;
-	csiphy->res = &res->csiphy;
+	if (res) {
+		csiphy->id = res[port].csiphy.id;
+		csiphy->res = &res[port].csiphy;
+	} else {
+		csiphy->id = port;
+		csiphy->res = &csiphy_res_phy;
+	}
 
-	ret = phy_init(csiphy->phy);
-	if (ret)
-		dev_err(dev, "phy %s init fail %d\n", csiphy->name, ret);
+	snprintf(csiphy->name, ARRAY_SIZE(csiphy->name), "csi%d", csiphy->id);
 
-put_np:
-	of_node_put(args.np);
+	return 0;
 
+done:
 	return ret;
 }
 
@@ -884,7 +888,7 @@ static int csiphy_link_setup(struct media_entity *entity,
 		sd = media_entity_to_v4l2_subdev(remote->entity);
 		csid = v4l2_get_subdevdata(sd);
 
-		csiphy->cfg.csid_id = csid->id;
+		csiphy->cfg.csid_id = csid_hwid(csid);
 	}
 
 	return 0;
@@ -941,10 +945,11 @@ int msm_csiphy_register_entity(struct csiphy_device *csiphy,
 {
 	struct v4l2_subdev *sd = &csiphy->subdev;
 	struct media_pad *pads = csiphy->pads;
-	struct device *dev = csiphy->camss->dev;
+	struct camss *camss = csiphy->camss;
+	struct device *dev = camss->dev;
 	int ret;
 
-	if (IS_ERR(csiphy->phy))
+	if (camss->legacy_phy)
 		v4l2_subdev_init(sd, &csiphy_v4l2_ops_legacy);
 	else
 		v4l2_subdev_init(sd, &csiphy_v4l2_ops);
@@ -976,9 +981,22 @@ int msm_csiphy_register_entity(struct csiphy_device *csiphy,
 	ret = v4l2_device_register_subdev(v4l2_dev, sd);
 	if (ret < 0) {
 		dev_err(dev, "Failed to register subdev: %d\n", ret);
-		media_entity_cleanup(&sd->entity);
+		goto media_entity_err;
 	}
 
+	if (!IS_ERR(csiphy->phy)) {
+		ret = phy_init(csiphy->phy);
+		if (ret) {
+			dev_err(dev, "%s init fail %d\n", csiphy->name, ret);
+			v4l2_device_unregister_subdev(sd);
+			goto media_entity_err;
+		}
+	}
+
+	return 0;
+
+media_entity_err:
+	media_entity_cleanup(&sd->entity);
 	return ret;
 }
 
