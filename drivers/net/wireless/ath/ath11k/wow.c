@@ -837,6 +837,7 @@ exit:
 		switch (ar->state) {
 		case ATH11K_STATE_ON:
 			ar->state = ATH11K_STATE_RESTARTING;
+			ath11k_core_halt(ar);
 			ret = 1;
 			break;
 		case ATH11K_STATE_OFF:
