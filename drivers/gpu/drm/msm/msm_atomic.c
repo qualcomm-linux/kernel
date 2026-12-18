@@ -4,6 +4,7 @@
  * Author: Rob Clark <robdclark@gmail.com>
  */
 
+#include <drm/display/drm_dp_mst_helper.h>
 #include <drm/drm_atomic_uapi.h>
 #include <drm/drm_vblank.h>
 
@@ -136,8 +137,8 @@ void msm_atomic_destroy_pending_timer(struct msm_pending_timer *timer)
 		kthread_destroy_worker(timer->worker);
 }
 
-static bool can_do_async(struct drm_atomic_commit *state,
-		struct drm_crtc **async_crtc)
+static bool can_do_async(struct msm_kms *kms, struct drm_atomic_commit *state,
+				 struct drm_crtc **async_crtc)
 {
 	struct drm_connector_state *connector_state;
 	struct drm_connector *connector;
@@ -161,6 +162,9 @@ static bool can_do_async(struct drm_atomic_commit *state,
 			return false;
 		*async_crtc = crtc;
 	}
+
+	if (kms->funcs->can_do_async && !kms->funcs->can_do_async(kms, state))
+		return false;
 
 	return true;
 }
@@ -207,7 +211,11 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
 	if (ret)
 		return ret;
 
-	return drm_atomic_helper_check(dev, state);
+	ret = drm_atomic_helper_check(dev, state);
+	if (ret)
+		return ret;
+
+	return drm_dp_mst_atomic_check(state);
 }
 
 void msm_atomic_commit_tail(struct drm_atomic_commit *state)
@@ -217,9 +225,11 @@ void msm_atomic_commit_tail(struct drm_atomic_commit *state)
 	struct msm_kms *kms = priv->kms;
 	struct drm_crtc *async_crtc = NULL;
 	unsigned crtc_mask = get_crtc_mask(state);
-	bool async = can_do_async(state, &async_crtc);
+	bool async = can_do_async(kms, state, &async_crtc);
 
 	trace_msm_atomic_commit_tail_start(async, crtc_mask);
+
+	drm_dp_mst_atomic_wait_for_dependencies(state);
 
 	kms->funcs->enable_commit(kms);
 
@@ -321,4 +331,15 @@ fallback:
 	drm_atomic_helper_cleanup_planes(dev, state);
 
 	trace_msm_atomic_commit_tail_finish(async, crtc_mask);
+}
+
+int msm_atomic_commit_setup(struct drm_atomic_commit *state)
+{
+	struct msm_drm_private *priv = state->dev->dev_private;
+	struct msm_kms *kms = priv->kms;
+
+	if (kms->funcs->atomic_commit_setup)
+		kms->funcs->atomic_commit_setup(kms, state);
+
+	return drm_dp_mst_atomic_setup_commit(state);
 }
