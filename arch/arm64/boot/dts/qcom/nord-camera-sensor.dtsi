@@ -22,11 +22,13 @@
 		rgltr-max-voltage = <1800000>;
 		rgltr-load-current = <120000>;
 		gpio-no-mux = <0>;
-		gpios = <&pmau0102_h_gpios 6 0>;
+		gpios = <&pmau0102_h_gpios 6 0>,
+			<&tlmm 25 0>;
 		gpio-reset = <0>;
-		gpio-req-tbl-num = <0>;
-		gpio-req-tbl-flags = <0>;
-		gpio-req-tbl-label = "CAM_RESET0";
+		gpio-req-tbl-num = <0 1>;
+		gpio-req-tbl-flags = <0 0>;
+		gpio-req-tbl-label = "CAM_RESET0",
+				     "CCU_TIMER0";
 		cci-master = <0>;
 		status = "okay";
 		#address-cells = <1>;
@@ -137,11 +139,13 @@
 		rgltr-max-voltage = <1800000>;
 		rgltr-load-current = <120000>;
 		gpio-no-mux = <0>;
-		gpios = <&pmau0102_h_gpios 7 0>;
+		gpios = <&pmau0102_h_gpios 7 0>,
+			<&tlmm 26 0>;
 		gpio-reset = <0>;
-		gpio-req-tbl-num = <0>;
-		gpio-req-tbl-flags = <0>;
-		gpio-req-tbl-label = "CAM_RESET1";
+		gpio-req-tbl-num = <0 1>;
+		gpio-req-tbl-flags = <0 0>;
+		gpio-req-tbl-label = "CAM_RESET1",
+				     "CCU_TIMER1";
 		cci-master = <1>;
 		status = "okay";
 		#address-cells = <1>;
@@ -254,11 +258,13 @@
 		rgltr-max-voltage = <1800000>;
 		rgltr-load-current = <120000>;
 		gpio-no-mux = <0>;
-		gpios = <&pmau0102_h_gpios 8 0>;
+		gpios = <&pmau0102_h_gpios 8 0>,
+			<&tlmm 27 0>;
 		gpio-reset = <0>;
-		gpio-req-tbl-num = <0>;
-		gpio-req-tbl-flags = <0>;
-		gpio-req-tbl-label = "CAM_RESET2";
+		gpio-req-tbl-num = <0 1>;
+		gpio-req-tbl-flags = <0 0>;
+		gpio-req-tbl-label = "CAM_RESET2",
+				     "CCU_TIMER2";
 		cci-master = <0>;
 		status = "okay";
 		#address-cells = <1>;
@@ -369,11 +375,13 @@
 		rgltr-max-voltage = <1800000>;
 		rgltr-load-current = <120000>;
 		gpio-no-mux = <0>;
-		gpios = <&pmau0102_h_gpios 9 0>;
+		gpios = <&pmau0102_h_gpios 9 0>,
+			<&tlmm 28 0>;
 		gpio-reset = <0>;
-		gpio-req-tbl-num = <0>;
-		gpio-req-tbl-flags = <0>;
-		gpio-req-tbl-label = "CAM_RESET3";
+		gpio-req-tbl-num = <0 1>;
+		gpio-req-tbl-flags = <0 0>;
+		gpio-req-tbl-label = "CAM_RESET3",
+				     "CCU_TIMER3";
 		cci-master = <1>;
 		status = "okay";
 		#address-cells = <1>;
@@ -486,11 +494,13 @@
 		rgltr-max-voltage = <1800000>;
 		rgltr-load-current = <120000>;
 		gpio-no-mux = <0>;
-		gpios = <&pmau0102_h_gpios 10 0>;
+		gpios = <&pmau0102_h_gpios 10 0>,
+			<&tlmm 29 0>;
 		gpio-reset = <0>;
-		gpio-req-tbl-num = <0>;
-		gpio-req-tbl-flags = <0>;
-		gpio-req-tbl-label = "CAM_RESET4";
+		gpio-req-tbl-num = <0 1>;
+		gpio-req-tbl-flags = <0 0>;
+		gpio-req-tbl-label = "CAM_RESET4",
+				     "CCU_TIMER4";
 		cci-master = <0>;
 		status = "okay";
 		#address-cells = <1>;
@@ -590,6 +600,27 @@
 	qcom,cam-res-mgr {
 		compatible = "qcom,cam-res-mgr";
 		gpios-shared = <553 554 555 556 557>;
+		gpios-shared-pinctrl = <645 646 647 648 649>;
+		shared-pctrl-gpio-names = "ccu_timer0",
+					  "ccu_timer1",
+					  "ccu_timer2",
+					  "ccu_timer3",
+					  "ccu_timer4";
+		pinctrl-0 = <&ccu_timer0_active>;
+		pinctrl-1 = <&ccu_timer0_suspend>;
+		pinctrl-2 = <&ccu_timer1_active>;
+		pinctrl-3 = <&ccu_timer1_suspend>;
+		pinctrl-4 = <&ccu_timer2_active>;
+		pinctrl-5 = <&ccu_timer2_suspend>;
+		pinctrl-6 = <&ccu_timer3_active>;
+		pinctrl-7 = <&ccu_timer3_suspend>;
+		pinctrl-8 = <&ccu_timer4_active>;
+		pinctrl-9 = <&ccu_timer4_suspend>;
+		pinctrl-names = "ccu_timer0_active", "ccu_timer0_suspend",
+				"ccu_timer1_active", "ccu_timer1_suspend",
+				"ccu_timer2_active", "ccu_timer2_suspend",
+				"ccu_timer3_active", "ccu_timer3_suspend",
+				"ccu_timer4_active", "ccu_timer4_suspend";
 		status = "okay";
 	};
 };
