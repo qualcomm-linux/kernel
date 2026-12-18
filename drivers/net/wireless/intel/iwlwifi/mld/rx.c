@@ -131,6 +131,8 @@ void iwl_mld_pass_packet_to_mac80211(struct iwl_mld *mld,
 				     struct sk_buff *skb, int queue,
 				     struct ieee80211_sta *sta)
 {
+	struct ieee80211_link_sta *link_sta = NULL;
+
 	KUNIT_STATIC_STUB_REDIRECT(iwl_mld_pass_packet_to_mac80211,
 				   mld, napi, skb, queue, sta);
 
@@ -139,7 +141,15 @@ void iwl_mld_pass_packet_to_mac80211(struct iwl_mld *mld,
 		return;
 	}
 
-	ieee80211_rx_napi(mld->hw, sta, skb, napi);
+	/* the link station is derived from the link id set by the caller */
+	if (sta) {
+		struct ieee80211_rx_status *rx_status = IEEE80211_SKB_RXCB(skb);
+		u8 link_id = rx_status->link_valid ? rx_status->link_id : 0;
+
+		link_sta = rcu_dereference(sta->link[link_id]);
+	}
+
+	ieee80211_rx_napi(mld->hw, link_sta, skb, napi);
 }
 EXPORT_SYMBOL_IF_IWLWIFI_KUNIT(iwl_mld_pass_packet_to_mac80211);
 
