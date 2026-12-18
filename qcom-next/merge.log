@@ -1,0 +1,353 @@
+Verified existence of local and remote repos: Success
+/opt/actions-runner/_work/kernel-config/kernel-config/kernel-topics /opt/actions-runner/_work/kernel-config/kernel-config/kernel-topics
+Reuse-Recorded-Resolution: Enabled
+Downloaded shared rerere cache
+Local tree is clean
+Removing old remotes ...
+The remote origin https://github.com/qualcomm-linux/kernel-topics is no longer tracked.
+Delete it [Y/n]? Done, removed 1 old remote(s).
+Adding new remotes...
+Adding remote baseline https://github.com/qualcomm-linux/kernel.git v7.4-rc7
+Adding remote tech/bsp/clk https://github.com/qualcomm-linux/kernel-topics.git tech/bsp/clk
+Updating tech/bsp/clk
+Adding remote tech/bsp/devfreq https://github.com/qualcomm-linux/kernel-topics.git tech/bsp/devfreq
+Updating tech/bsp/devfreq
+Adding remote tech/bsp/ec https://github.com/qualcomm-linux/kernel-topics.git tech/bsp/ec
+Updating tech/bsp/ec
+Adding remote tech/bsp/interconnect https://github.com/qualcomm-linux/kernel-topics.git tech/bsp/interconnect
+Updating tech/bsp/interconnect
+Adding remote tech/bsp/sched https://github.com/qualcomm-linux/kernel-topics.git tech/bsp/sched
+Updating tech/bsp/sched
+Adding remote tech/security/firmware-smc https://github.com/qualcomm-linux/kernel-topics.git tech/security/firmware-smc
+Updating tech/security/firmware-smc
+Adding remote tech/bsp/soc-infra https://github.com/qualcomm-linux/kernel-topics.git tech/bsp/soc-infra
+Updating tech/bsp/soc-infra
+Adding remote tech/bus/peripherals https://github.com/qualcomm-linux/kernel-topics.git tech/bus/peripherals
+Updating tech/bus/peripherals
+Adding remote tech/bus/pci/all https://github.com/qualcomm-linux/kernel-topics.git tech/bus/pci/all
+Updating tech/bus/pci/all
+Adding remote tech/bus/usb/all https://github.com/qualcomm-linux/kernel-topics.git tech/bus/usb/all
+Updating tech/bus/usb/all
+Adding remote tech/debug/hwtracing https://github.com/qualcomm-linux/kernel-topics.git tech/debug/hwtracing
+Updating tech/debug/hwtracing
+Adding remote tech/debug/rdbg https://github.com/qualcomm-linux/kernel-topics.git tech/debug/rdbg
+Updating tech/debug/rdbg
+Adding remote tech/pmic/all https://github.com/qualcomm-linux/kernel-topics.git tech/pmic/all
+Updating tech/pmic/all
+Adding remote tech/mem/all https://github.com/qualcomm-linux/kernel-topics.git tech/mem/all
+Updating tech/mem/all
+Adding remote tech/mm/audio/all https://github.com/qualcomm-linux/kernel-topics.git tech/mm/audio/all
+Updating tech/mm/audio/all
+Adding remote tech/mm/camss https://github.com/qualcomm-linux/kernel-topics.git tech/mm/camss
+Updating tech/mm/camss
+Adding remote tech/mm/drm https://github.com/qualcomm-linux/kernel-topics.git tech/mm/drm
+Updating tech/mm/drm
+Adding remote tech/mm/fastrpc https://github.com/qualcomm-linux/kernel-topics.git tech/mm/fastrpc
+Updating tech/mm/fastrpc
+Adding remote tech/mm/phy https://github.com/qualcomm-linux/kernel-topics.git tech/mm/phy
+Updating tech/mm/phy
+Adding remote tech/mm/video https://github.com/qualcomm-linux/kernel-topics.git tech/mm/video
+Updating tech/mm/video
+Adding remote tech/mm/gpu https://github.com/qualcomm-linux/kernel-topics.git tech/mm/gpu
+Updating tech/mm/gpu
+Adding remote tech/net/ath https://github.com/qualcomm-linux/kernel-topics.git tech/net/ath
+Updating tech/net/ath
+Adding remote tech/net/eth https://github.com/qualcomm-linux/kernel-topics.git tech/net/eth
+Updating tech/net/eth
+Adding remote tech/net/bluetooth https://github.com/qualcomm-linux/kernel-topics.git tech/net/bluetooth
+Updating tech/net/bluetooth
+Adding remote tech/pm/power https://github.com/qualcomm-linux/kernel-topics.git tech/pm/power
+Updating tech/pm/power
+Adding remote tech/pm/thermal https://github.com/qualcomm-linux/kernel-topics.git tech/pm/thermal
+Updating tech/pm/thermal
+Adding remote tech/security/crypto https://github.com/qualcomm-linux/kernel-topics.git tech/security/crypto
+Updating tech/security/crypto
+Adding remote tech/security/optee-next https://github.com/qualcomm-linux/kernel-topics.git tech/security/optee-next
+Updating tech/security/optee-next
+Adding remote tech/storage/nvmem https://github.com/qualcomm-linux/kernel-topics.git tech/storage/nvmem
+Updating tech/storage/nvmem
+Adding remote tech/storage/all https://github.com/qualcomm-linux/kernel-topics.git tech/storage/all
+Updating tech/storage/all
+Adding remote tech/virt/gunyah https://github.com/qualcomm-linux/kernel-topics.git tech/virt/gunyah
+Updating tech/virt/gunyah
+Adding remote tech/all/dt/qcs6490 https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/qcs6490
+Updating tech/all/dt/qcs6490
+Adding remote tech/all/dt/qcs9100 https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/qcs9100
+Updating tech/all/dt/qcs9100
+Adding remote tech/all/dt/qcs8300 https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/qcs8300
+Updating tech/all/dt/qcs8300
+Adding remote tech/all/dt/qcs615 https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/qcs615
+Updating tech/all/dt/qcs615
+Adding remote tech/all/dt/eliza https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/eliza
+Updating tech/all/dt/eliza
+Adding remote tech/all/dt/hamoa https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/hamoa
+Updating tech/all/dt/hamoa
+Adding remote tech/all/dt/glymur https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/glymur
+Updating tech/all/dt/glymur
+Adding remote tech/all/dt/kaanapali https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/kaanapali
+Updating tech/all/dt/kaanapali
+Adding remote tech/all/dt/pakala https://github.com/qualcomm-linux/kernel-topics.git tech/all/dt/pakala
+Updating tech/all/dt/pakala
+Adding remote tech/all/hawi https://github.com/qualcomm-linux/kernel-topics.git tech/all/hawi
+Updating tech/all/hawi
+Adding remote tech/all/maili https://github.com/qualcomm-linux/kernel-topics.git tech/all/maili
+Updating tech/all/maili
+Adding remote tech/all/shikra https://github.com/qualcomm-linux/kernel-topics.git tech/all/shikra
+Updating tech/all/shikra
+Adding remote tech/all/config https://github.com/qualcomm-linux/kernel-topics.git tech/all/config
+Updating tech/all/config
+Adding remote tech/overlay/dt https://github.com/qualcomm-linux/kernel-topics.git tech/overlay/dt
+Updating tech/overlay/dt
+Adding remote tech/all/workaround https://github.com/qualcomm-linux/kernel-topics.git tech/all/workaround
+Updating tech/all/workaround
+Adding remote tech/mproc/all https://github.com/qualcomm-linux/kernel-topics.git tech/mproc/all
+Updating tech/mproc/all
+Adding remote tech/noup/debug/all https://github.com/qualcomm-linux/kernel-topics.git tech/noup/debug/all
+Updating tech/noup/debug/all
+Adding remote tech/hwe/unoq https://github.com/qualcomm-linux/kernel-topics.git tech/hwe/unoq
+Updating tech/hwe/unoq
+Adding remote early/hwe/nord https://github.com/qualcomm-linux/kernel-topics.git early/hwe/nord
+Updating early/hwe/nord
+Done, added 51 new remote(s).
+Updating the remotes ...
+Updating tech/bsp/clk
+Updating tech/bsp/devfreq
+Updating tech/bsp/ec
+Updating tech/bsp/interconnect
+Updating tech/bsp/sched
+Updating tech/security/firmware-smc
+Updating tech/bsp/soc-infra
+Updating tech/bus/peripherals
+Updating tech/bus/pci/all
+Updating tech/bus/usb/all
+Updating tech/debug/hwtracing
+Updating tech/debug/rdbg
+Updating tech/pmic/all
+Updating tech/mem/all
+Updating tech/mm/audio/all
+Updating tech/mm/camss
+Updating tech/mm/drm
+Updating tech/mm/fastrpc
+Updating tech/mm/phy
+Updating tech/mm/video
+Updating tech/mm/gpu
+Updating tech/net/ath
+Updating tech/net/eth
+Updating tech/net/bluetooth
+Updating tech/pm/power
+Updating tech/pm/thermal
+Updating tech/security/crypto
+Updating tech/security/optee-next
+Updating tech/storage/nvmem
+Updating tech/storage/all
+Updating tech/virt/gunyah
+Updating tech/all/dt/qcs6490
+Updating tech/all/dt/qcs9100
+Updating tech/all/dt/qcs8300
+Updating tech/all/dt/qcs615
+Updating tech/all/dt/eliza
+Updating tech/all/dt/hamoa
+Updating tech/all/dt/glymur
+Updating tech/all/dt/kaanapali
+Updating tech/all/dt/pakala
+Updating tech/all/hawi
+Updating tech/all/maili
+Updating tech/all/shikra
+Updating tech/all/config
+Updating tech/overlay/dt
+Updating tech/all/workaround
+Updating tech/mproc/all
+Updating tech/noup/debug/all
+Updating tech/hwe/unoq
+Updating early/hwe/nord
+Done, updated 0 remote(s).
+Updating baseline ...
+latest tag/id is 0c2bc7e77f8a46125d6da37a048612fe7dd4be24
+Done, updated baseline.
+Latest tag is 0c2bc7e77f8a46125d6da37a048612fe7dd4be24
+Create a new integration branch based on 0c2bc7e77f8a46125d6da37a048612fe7dd4be24
+Merging topic branches...
+------------------------------------------
+ ** Merging topic branch: 6d8ea74ea43599fb9dbc9250dc1e675bc7db23da
+Merge successful : tech/bsp/clk : 6d8ea74ea43599fb9dbc9250dc1e675bc7db23da : 34
+------------------------------------------
+ ** Merging topic branch: 7acfd264490b6f6c62b367a81f1ef793f3dad92b
+Merge successful : tech/bsp/devfreq : 7acfd264490b6f6c62b367a81f1ef793f3dad92b : 8
+------------------------------------------
+ ** Merging topic branch: c46f06d11b1192572b2841acb93e111c84692f8a
+Merge successful : tech/bsp/ec : c46f06d11b1192572b2841acb93e111c84692f8a : 2
+------------------------------------------
+ ** Merging topic branch: 81fc6e2c356d01f1606ae1323b1b1ef3b6db0ad2
+Merge successful : tech/bsp/interconnect : 81fc6e2c356d01f1606ae1323b1b1ef3b6db0ad2 : 1
+------------------------------------------
+ ** Merging topic branch: 40b3c1f97688b9bef9e26072c625af3a2c97dde4
+Merge successful : tech/bsp/sched : 40b3c1f97688b9bef9e26072c625af3a2c97dde4 : 2
+------------------------------------------
+ ** Merging topic branch: 503110b01c9ad2db7a0640aa5381a330e1dcda44
+Merge successful : tech/security/firmware-smc : 503110b01c9ad2db7a0640aa5381a330e1dcda44 : 11
+------------------------------------------
+ ** Merging topic branch: 71bfcfdc0e22d87f6d1e38440ae8234906bdde2f
+Merge successful : tech/bsp/soc-infra : 71bfcfdc0e22d87f6d1e38440ae8234906bdde2f : 63
+------------------------------------------
+ ** Merging topic branch: f1e46a7495fef25e596331a7a5fa171eb1561bad
+Merge successful : tech/bus/peripherals : f1e46a7495fef25e596331a7a5fa171eb1561bad : 11
+------------------------------------------
+ ** Merging topic branch: 40ccfeb3fb976713aa9b94e75dea44971d59c5a7
+Merge successful : tech/bus/pci/all : 40ccfeb3fb976713aa9b94e75dea44971d59c5a7 : 48
+------------------------------------------
+ ** Merging topic branch: 0c405bde472c3e73361ed657023bb27a5b25a5e3
+[qcom-next f16b84893155] Merge tech/bus/usb/all at 0c405bde472c3e73361ed657023bb27a5b25a5e3 into qcom-next
+Merge successful : tech/bus/usb/all : 0c405bde472c3e73361ed657023bb27a5b25a5e3 : 79
+------------------------------------------
+ ** Merging topic branch: 319c9cacbb7ece96bd0d9263d0a513f065685bf8
+[qcom-next 36841bb183af] Merge tech/debug/hwtracing at 319c9cacbb7ece96bd0d9263d0a513f065685bf8 into qcom-next
+Merge successful : tech/debug/hwtracing : 319c9cacbb7ece96bd0d9263d0a513f065685bf8 : 20
+------------------------------------------
+ ** Merging topic branch: 82f2b0b97b36ee3fcddf0f0780a9a0825d52fec3
+Nothing to merge: Already up to date.
+------------------------------------------
+ ** Merging topic branch: a930257596a975fbfd24c68b65ced4c81bfd4941
+Merge successful : tech/pmic/all : a930257596a975fbfd24c68b65ced4c81bfd4941 : 41
+------------------------------------------
+ ** Merging topic branch: f95a22329490d3274aabd8c8ce731972fa037dcf
+Merge successful : tech/mem/all : f95a22329490d3274aabd8c8ce731972fa037dcf : 9
+------------------------------------------
+ ** Merging topic branch: bb647eaed59af9e645e7adba94446c8e14fffa33
+[qcom-next 7e3e7cd8056c] Merge tech/mm/audio/all at bb647eaed59af9e645e7adba94446c8e14fffa33 into qcom-next
+Merge successful : tech/mm/audio/all : bb647eaed59af9e645e7adba94446c8e14fffa33 : 57
+------------------------------------------
+ ** Merging topic branch: b0eaa0101a1c6bd018a06c933c851f46362c0c64
+Merge successful : tech/mm/camss : b0eaa0101a1c6bd018a06c933c851f46362c0c64 : 45
+------------------------------------------
+ ** Merging topic branch: 7531f6914d7dcd474ab2950a6e8957d93b77931b
+Merge successful : tech/mm/drm : 7531f6914d7dcd474ab2950a6e8957d93b77931b : 214
+------------------------------------------
+ ** Merging topic branch: 1f1a54e30264175d58bb121c9eeba8b1a31f79dc
+[qcom-next 7b71cb7897e4] Merge tech/mm/fastrpc at 1f1a54e30264175d58bb121c9eeba8b1a31f79dc into qcom-next
+Merge successful : tech/mm/fastrpc : 1f1a54e30264175d58bb121c9eeba8b1a31f79dc : 14
+------------------------------------------
+ ** Merging topic branch: e7ae89a0c97ce2b68b0983cd01eda67cf373517d
+Nothing to merge: Already up to date.
+------------------------------------------
+ ** Merging topic branch: 980b4aebf778342a22a95b08b4ae7a8ef1f85e87
+Merge successful : tech/mm/video : 980b4aebf778342a22a95b08b4ae7a8ef1f85e87 : 60
+------------------------------------------
+ ** Merging topic branch: 5bf4343572bc9dc9e328540bbba3c6ea3165cc74
+Merge successful : tech/mm/gpu : 5bf4343572bc9dc9e328540bbba3c6ea3165cc74 : 16
+------------------------------------------
+ ** Merging topic branch: 27785d0a95214a35336a632a1d3f36625bcdb07d
+Merge successful : tech/net/ath : 27785d0a95214a35336a632a1d3f36625bcdb07d : 32
+------------------------------------------
+ ** Merging topic branch: a8856b6ac79a831ef9065349997ba4b9f4d47830
+Merge successful : tech/net/eth : a8856b6ac79a831ef9065349997ba4b9f4d47830 : 22
+------------------------------------------
+ ** Merging topic branch: bd0ecdc8a7c4b4893d0a925cee18b49713d38b0d
+[qcom-next c973d839ae7f] Merge tech/net/bluetooth at bd0ecdc8a7c4b4893d0a925cee18b49713d38b0d into qcom-next
+Merge successful : tech/net/bluetooth : bd0ecdc8a7c4b4893d0a925cee18b49713d38b0d : 10
+------------------------------------------
+ ** Merging topic branch: 9536544ef6496a5243399507957d73b6b26a798c
+Merge successful : tech/pm/power : 9536544ef6496a5243399507957d73b6b26a798c : 16
+------------------------------------------
+ ** Merging topic branch: 0d62646c03181b012da61cb58efc21eb60d53383
+[qcom-next 059cc1fe2195] Merge tech/pm/thermal at 0d62646c03181b012da61cb58efc21eb60d53383 into qcom-next
+Merge successful : tech/pm/thermal : 0d62646c03181b012da61cb58efc21eb60d53383 : 4
+------------------------------------------
+ ** Merging topic branch: 3da1e8c39162196b37fcec7c52dde0be03b5f836
+Merge successful : tech/security/crypto : 3da1e8c39162196b37fcec7c52dde0be03b5f836 : 39
+------------------------------------------
+ ** Merging topic branch: 6c0433249d6f06d5a3ff3b2e1936d35b145b548f
+Merge successful : tech/security/optee-next : 6c0433249d6f06d5a3ff3b2e1936d35b145b548f : 2
+------------------------------------------
+ ** Merging topic branch: 82f2b0b97b36ee3fcddf0f0780a9a0825d52fec3
+Nothing to merge: Already up to date.
+------------------------------------------
+ ** Merging topic branch: 2f44a3fc5aa63729f614c763c23745ef1a27abe9
+Merge successful : tech/storage/all : 2f44a3fc5aa63729f614c763c23745ef1a27abe9 : 12
+------------------------------------------
+ ** Merging topic branch: e5f0a698b34ed76002dc5cff3804a61c80233a7a
+Nothing to merge: Already up to date.
+------------------------------------------
+ ** Merging topic branch: f249fa456f682318c14d537611a7840098fac1b2
+[qcom-next c04eae3e7b19] Merge tech/all/dt/qcs6490 at f249fa456f682318c14d537611a7840098fac1b2 into qcom-next
+Merge successful : tech/all/dt/qcs6490 : f249fa456f682318c14d537611a7840098fac1b2 : 25
+------------------------------------------
+ ** Merging topic branch: fc36b4d342b96dc2c641b7d31d5d3ae5fa9936de
+Merge successful : tech/all/dt/qcs9100 : fc36b4d342b96dc2c641b7d31d5d3ae5fa9936de : 59
+------------------------------------------
+ ** Merging topic branch: d0a80e1812bd22fc1c812888865502cc438a7bee
+Merge successful : tech/all/dt/qcs8300 : d0a80e1812bd22fc1c812888865502cc438a7bee : 47
+------------------------------------------
+ ** Merging topic branch: 1c87c25d2aa5653b5deabf0bc4d1cc54e134896b
+Merge successful : tech/all/dt/qcs615 : 1c87c25d2aa5653b5deabf0bc4d1cc54e134896b : 30
+------------------------------------------
+ ** Merging topic branch: 2e4abbaa55d4b2e7784c6e39c4106c49b0b6c2df
+Merge successful : tech/all/dt/eliza : 2e4abbaa55d4b2e7784c6e39c4106c49b0b6c2df : 21
+------------------------------------------
+ ** Merging topic branch: 9a7701bf4e4755732fae5d22a1e311975e3a728b
+Merge successful : tech/all/dt/hamoa : 9a7701bf4e4755732fae5d22a1e311975e3a728b : 30
+------------------------------------------
+ ** Merging topic branch: 71811747d2308ff3f5e3157003e572edfdcc07b1
+[qcom-next afee2c911b34] Merge tech/all/dt/glymur at 71811747d2308ff3f5e3157003e572edfdcc07b1 into qcom-next
+Merge successful : tech/all/dt/glymur : 71811747d2308ff3f5e3157003e572edfdcc07b1 : 59
+------------------------------------------
+ ** Merging topic branch: 8f0a450b842e145b8e63a7049bd99cc902d4dab7
+Merge successful : tech/all/dt/kaanapali : 8f0a450b842e145b8e63a7049bd99cc902d4dab7 : 31
+------------------------------------------
+ ** Merging topic branch: 2c720a411be1666184eb7df7c6cc31d69ca8de8f
+Merge successful : tech/all/dt/pakala : 2c720a411be1666184eb7df7c6cc31d69ca8de8f : 22
+------------------------------------------
+ ** Merging topic branch: 8791d52e31e9ade920ab8f1ef393d8687f471fd8
+[qcom-next c7ed103c7d30] Merge tech/all/hawi at 8791d52e31e9ade920ab8f1ef393d8687f471fd8 into qcom-next
+Merge successful : tech/all/hawi : 8791d52e31e9ade920ab8f1ef393d8687f471fd8 : 18
+------------------------------------------
+ ** Merging topic branch: de4482a9ea2b84d7a6768143200f7de5c01096b2
+[qcom-next 22aa21c5a363] Merge tech/all/maili at de4482a9ea2b84d7a6768143200f7de5c01096b2 into qcom-next
+Merge successful : tech/all/maili : de4482a9ea2b84d7a6768143200f7de5c01096b2 : 22
+------------------------------------------
+ ** Merging topic branch: 42abc7330db8e26bf46a27cd370c5b7e505d0df2
+[qcom-next 6a4f043d0bb1] Merge tech/all/shikra at 42abc7330db8e26bf46a27cd370c5b7e505d0df2 into qcom-next
+Merge successful : tech/all/shikra : 42abc7330db8e26bf46a27cd370c5b7e505d0df2 : 86
+------------------------------------------
+ ** Merging topic branch: 85846e4bf1e5393b15d9ea8a201aae47f07005fb
+[qcom-next 6774aea3e1d0] Merge tech/all/config at 85846e4bf1e5393b15d9ea8a201aae47f07005fb into qcom-next
+Merge successful : tech/all/config : 85846e4bf1e5393b15d9ea8a201aae47f07005fb : 98
+------------------------------------------
+ ** Merging topic branch: 69914ab1823b662ceb780996d9ccd153d77a6688
+[qcom-next 6f0170f28f98] Merge tech/overlay/dt at 69914ab1823b662ceb780996d9ccd153d77a6688 into qcom-next
+Merge successful : tech/overlay/dt : 69914ab1823b662ceb780996d9ccd153d77a6688 : 119
+------------------------------------------
+ ** Merging topic branch: 82d895a52efedb528db251f8023231c490e52a17
+[qcom-next bbd7af9824d8] Merge tech/all/workaround at 82d895a52efedb528db251f8023231c490e52a17 into qcom-next
+Merge successful : tech/all/workaround : 82d895a52efedb528db251f8023231c490e52a17 : 11
+------------------------------------------
+ ** Merging topic branch: 9c325269849e24acf611b43a3e8c97a05fb668d3
+Merge successful : tech/mproc/all : 9c325269849e24acf611b43a3e8c97a05fb668d3 : 2
+------------------------------------------
+ ** Merging topic branch: e9f185766cb15964af52eee4f437fec18b4e92ac
+[qcom-next 9d2c59fa2bfb] Merge tech/noup/debug/all at e9f185766cb15964af52eee4f437fec18b4e92ac into qcom-next
+Merge successful : tech/noup/debug/all : e9f185766cb15964af52eee4f437fec18b4e92ac : 47
+------------------------------------------
+ ** Merging topic branch: 41f88e531e8ece156f805310bcb18dfdd3a09bef
+[qcom-next 4d17256f1351] Merge tech/hwe/unoq at 41f88e531e8ece156f805310bcb18dfdd3a09bef into qcom-next
+Merge successful : tech/hwe/unoq : 41f88e531e8ece156f805310bcb18dfdd3a09bef : 6
+------------------------------------------
+ ** Merging topic branch: 174f1a8b3ae3536fc9dbd69081598f437d2946de
+[qcom-next a39b9a3e4e9b] Merge early/hwe/nord at 174f1a8b3ae3536fc9dbd69081598f437d2946de into qcom-next
+Merge successful : early/hwe/nord : 174f1a8b3ae3536fc9dbd69081598f437d2946de : 128
+Done, merged 46 topic(s).
+[main 4151f1e] New rr-cache entries from ci-merge
+ Committer: Ubuntu <ubuntu@ip-172-31-41-76.us-west-2.compute.internal>
+Your name and email address were configured automatically based
+on your username and hostname. Please check that they are accurate.
+You can suppress this message by setting them explicitly. Run the
+following command and follow the instructions in your editor to edit
+your configuration file:
+
+    git config --global --edit
+
+After doing this, you may fix the identity used for this commit with:
+
+    git commit --amend --reset-author
+
+ 4 files changed, 985 insertions(+), 1 deletion(-)
+ create mode 100644 rr-cache/9d88ade964218fdbdeb539e937bd2eaf9f6c72ef/thisimage.1
