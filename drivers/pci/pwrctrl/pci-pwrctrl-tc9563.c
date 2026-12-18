@@ -121,6 +121,7 @@ struct pci_pwrctrl_tc9563 {
 	struct gpio_desc *reset_gpio;
 	struct i2c_adapter *adapter;
 	struct i2c_client *client;
+	struct device_link *link;
 };
 
 /*
@@ -692,6 +693,20 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 		return PTR_ERR(tc9563->client);
 	}
 
+	/*
+	 * The PCIe host controller powers on this switch over I2C from its
+	 * resume_noirq callback. Make the I2C adapter a PM supplier of the
+	 * host so that it resumes before, and suspends after, the host.
+	 */
+	tc9563->link = device_link_add(dev->parent, &tc9563->adapter->dev,
+				       DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME);
+	if (!tc9563->link) {
+		i2c_unregister_device(tc9563->client);
+		put_device(&tc9563->adapter->dev);
+		return dev_err_probe(dev, -EINVAL,
+				     "failed to link PCIe host to I2C adapter\n");
+	}
+
 	for (int i = 0; i < ARRAY_SIZE(tc9563_supply_names); i++)
 		tc9563->supplies[i].supply = tc9563_supply_names[i];
 
@@ -755,6 +770,7 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 power_off:
 	tc9563_pwrctrl_power_off(&tc9563->pwrctrl);
 remove_i2c:
+	device_link_del(tc9563->link);
 	i2c_unregister_device(tc9563->client);
 	put_device(&tc9563->adapter->dev);
 	return ret;
@@ -767,6 +783,7 @@ static void tc9563_pwrctrl_remove(struct platform_device *pdev)
 					struct pci_pwrctrl_tc9563, pwrctrl);
 
 	tc9563_pwrctrl_power_off(&tc9563->pwrctrl);
+	device_link_del(tc9563->link);
 	i2c_unregister_device(tc9563->client);
 	put_device(&tc9563->adapter->dev);
 }
