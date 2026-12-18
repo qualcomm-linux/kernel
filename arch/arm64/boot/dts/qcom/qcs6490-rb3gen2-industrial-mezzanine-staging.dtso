@@ -29,7 +29,7 @@
 	};
 };
 
-&pcie1_port0 {
+&pcie1_switch0_dsp1 {
 	pcie@0,0 {
 		pcie@3,0 {
 			qps615: pci@0,0 {
