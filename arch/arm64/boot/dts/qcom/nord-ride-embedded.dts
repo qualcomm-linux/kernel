@@ -916,6 +916,7 @@
 	vdda-pll-b-supply = <&vreg_l2e_0p9>;
 	vdda-pll-c-supply = <&vreg_l2e_0p9>;
 	vdda-pll-d-supply = <&vreg_l2e_0p9>;
+	vdda-qref-supply = <&vreg_l2e_0p9>;
 
 	status = "okay";
 };

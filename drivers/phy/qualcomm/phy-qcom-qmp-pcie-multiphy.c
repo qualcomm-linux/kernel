@@ -277,33 +277,40 @@ static const struct qmp_pcie_match_data glymur_qmp_gen5x8_match_data = {
 
 static const char * const nord_pciephy_port_a_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a",
+	"vdda-qref",
 };
 
 static const char * const nord_pciephy_port_b_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a", "vdda-phy-b", "vdda-pll-b",
+	"vdda-qref",
 };
 
 static const char * const nord_pciephy_port_c_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a", "vdda-phy-c", "vdda-pll-c",
+	"vdda-qref",
 };
 
 static const char * const nord_pciephy_port_d_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a", "vdda-phy-d", "vdda-pll-d",
+	"vdda-qref",
 };
 
 static const char * const nord_pciephy_port_cd_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a", "vdda-phy-c", "vdda-pll-c",
 	"vdda-phy-d", "vdda-pll-d",
+	"vdda-qref",
 };
 
 static const char * const nord_pciephy_port_bcd_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a", "vdda-phy-b", "vdda-pll-b",
 	"vdda-phy-c", "vdda-pll-c", "vdda-phy-d", "vdda-pll-d",
+	"vdda-qref",
 };
 
 static const char * const nord_pciephy_port_abcd_vreg_l[] = {
 	"vdda-phy-a", "vdda-pll-a", "vdda-phy-b", "vdda-pll-b",
 	"vdda-phy-c", "vdda-pll-c", "vdda-phy-d", "vdda-pll-d",
+	"vdda-qref",
 };
 
 static const struct qmp_pcie_offsets nord_pcie_offsets_v6_40 = {

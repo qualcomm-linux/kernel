@@ -100,6 +100,8 @@ properties:
 
   vdda-pll-d-supply: true
 
+  vdda-qref-supply: true
+
   qcom,link-mode:
     description:
       Reference to the TCSR syscon register containing the PCIe link mode
