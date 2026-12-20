@@ -2797,15 +2797,20 @@ static const struct drm_encoder_helper_funcs dpu_encoder_helper_funcs = {
 static void dpu_encoder_mst_atomic_enable(struct drm_encoder *enc,
 				      struct drm_atomic_commit *state)
 {
-	msm_dp_mst_stream_enable(enc, state);
+	if (msm_dp_mst_stream_enable(enc, state))
+		return;
+
 	dpu_encoder_virt_atomic_enable(enc, state);
 }
 
 static void dpu_encoder_mst_atomic_disable(struct drm_encoder *enc,
 				       struct drm_atomic_commit *state)
 {
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(enc);
+
 	msm_dp_mst_stream_disable(enc, state);
-	dpu_encoder_virt_atomic_disable(enc, state);
+	if (dpu_enc->enabled)
+		dpu_encoder_virt_atomic_disable(enc, state);
 	msm_dp_mst_stream_post_disable(enc, state);
 }
 

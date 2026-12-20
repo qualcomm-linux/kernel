@@ -14,6 +14,7 @@
 #include "msm_kms.h"
 #include "dp_audio.h"
 #include "dp_drm.h"
+#include "dp_mst_drm.h"
 
 /**
  * msm_dp_bridge_get_modes - callback to add drm modes via drm_mode_probed_add()
@@ -108,11 +109,26 @@ msm_dp_get_dsc_config(struct msm_dp *dp, struct drm_encoder *encoder,
 		      u32 *extra_pclk)
 {
 	struct msm_dp_display_mode mode;
+	const struct msm_dp_display_mode *mst_mode;
 
 	if (num_encoders)
 		*num_encoders = 0;
 	if (extra_pclk)
 		*extra_pclk = 0;
+	if (dp && !dp->is_edp && dp->bridge && state &&
+	    dp->bridge->encoder != encoder) {
+		mst_mode = msm_dp_mst_get_mode(dp, encoder, state);
+		if (!mst_mode || !mst_mode->dsc_enabled)
+			return false;
+		if (dsc)
+			*dsc = mst_mode->dsc;
+		if (num_encoders)
+			*num_encoders = mst_mode->dsc_num_encoders;
+		if (extra_pclk)
+			*extra_pclk = mst_mode->dsc_extra_pclk;
+		return true;
+	}
+
 	if (!dp || dp->is_edp || !dp->bridge || dp->bridge->encoder != encoder)
 		return false;
 	if (msm_dp_display_get_atomic_mode(dp, state, encoder, &mode) ||

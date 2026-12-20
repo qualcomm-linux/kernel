@@ -1602,10 +1602,16 @@ int msm_dp_get_dt_stream_cnt(struct msm_dp *msm_dp_display)
 int msm_dp_mst_register(struct msm_dp *msm_dp_display, unsigned int max_streams)
 {
 	struct msm_dp_display_private *dp;
+	int ret;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
-	return msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
+	ret = msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
+	if (ret)
+		return ret;
+
+	msm_dp_mst_set_panel(msm_dp_display, dp->panel);
+	return 0;
 }
 
 void msm_dp_mst_unregister(struct msm_dp *msm_dp_display)
@@ -1838,6 +1844,9 @@ bool msm_dp_wide_bus_available(const struct msm_dp *msm_dp_display)
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
+	if (msm_dp_display->mst_active)
+		return dp->wide_bus_supported;
+
 	if (dp->panel->msm_dp_mode.out_fmt_is_yuv_420)
 		return false;
 
@@ -1926,6 +1935,7 @@ int msm_dp_display_set_mode_helper(struct msm_dp *msm_dp_display,
 	struct drm_crtc *crtc;
 	struct drm_crtc_state *crtc_state;
 	struct msm_dp_display_mode mode;
+	const struct msm_dp_display_mode *mst_mode;
 	struct msm_dp_display_private *dp;
 	int ret;
 
@@ -1941,6 +1951,14 @@ int msm_dp_display_set_mode_helper(struct msm_dp *msm_dp_display,
 		msm_dp_panel->msm_dp_mode = mode;
 		dp->ctrl->wide_bus_en = dp->wide_bus_supported &&
 			!mode.out_fmt_is_yuv_420;
+		return 0;
+	}
+
+	mst_mode = msm_dp_mst_get_mode(msm_dp_display, drm_encoder, state);
+	if (mst_mode) {
+		msm_dp_panel->msm_dp_mode = *mst_mode;
+		dp->ctrl->wide_bus_en = dp->wide_bus_supported &&
+			!mst_mode->out_fmt_is_yuv_420;
 		return 0;
 	}
 
