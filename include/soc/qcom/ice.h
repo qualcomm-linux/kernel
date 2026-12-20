@@ -7,6 +7,7 @@
 #define __QCOM_ICE_H__
 
 #include <linux/blk-crypto.h>
+#include <linux/kconfig.h>
 #include <linux/types.h>
 
 struct qcom_ice;
@@ -74,7 +75,7 @@ struct qcom_ice *devm_of_qcom_ice_get(struct device *dev);
 int qcom_ice_scale_clk(struct qcom_ice *ice, unsigned long target_freq,
 		       bool round_ceil);
 
-#ifdef CONFIG_QCOM_INLINE_CRYPTO_ENGINE
+#if IS_REACHABLE(CONFIG_QCOM_INLINE_CRYPTO_ENGINE)
 int qcom_ice_tz_ops_register(struct qcom_ice_tz_ops *ops);
 void qcom_ice_tz_ops_unregister(struct qcom_ice_tz_ops *ops);
 #else
@@ -87,6 +88,6 @@ static inline
 void qcom_ice_tz_ops_unregister(struct qcom_ice_tz_ops *__unused)
 {
 }
-#endif /* CONFIG_QCOM_INLINE_CRYPTO_ENGINE */
+#endif /* IS_REACHABLE(CONFIG_QCOM_INLINE_CRYPTO_ENGINE) */
 
 #endif /* __QCOM_ICE_H__ */

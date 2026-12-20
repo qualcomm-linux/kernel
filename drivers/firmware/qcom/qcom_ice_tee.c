@@ -412,8 +412,6 @@ static struct tee_client_driver qcom_ice_tee_driver = {
 	},
 };
 
-module_tee_client_driver(qcom_ice_tee_driver);
-
 static int qcom_ice_plat_probe(struct platform_device *pdev)
 {
 	/* Paired with smp_load_acquire() in qcom_ice_tee_is_available() */
@@ -437,7 +435,28 @@ static struct platform_driver qcom_ice_plat_driver = {
 	},
 };
 
-module_platform_driver(qcom_ice_plat_driver);
+static int __init qcom_ice_tee_init(void)
+{
+	int ret;
+
+	ret = tee_client_driver_register(&qcom_ice_tee_driver);
+	if (ret)
+		return ret;
+
+	ret = platform_driver_register(&qcom_ice_plat_driver);
+	if (ret)
+		tee_client_driver_unregister(&qcom_ice_tee_driver);
+
+	return ret;
+}
+module_init(qcom_ice_tee_init);
+
+static void __exit qcom_ice_tee_exit(void)
+{
+	platform_driver_unregister(&qcom_ice_plat_driver);
+	tee_client_driver_unregister(&qcom_ice_tee_driver);
+}
+module_exit(qcom_ice_tee_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Qualcomm ICE TEE driver");
