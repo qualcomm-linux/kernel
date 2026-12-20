@@ -38,6 +38,10 @@ int msm_dp_display_init_mode(struct msm_dp *dp, const struct drm_display_info *i
 int msm_dp_display_build_mode(struct msm_dp *dp, const struct drm_display_info *info,
 			      const struct drm_display_mode *mode, unsigned int max_bpc,
 			      struct msm_dp_display_mode *dp_mode);
+int msm_dp_display_get_atomic_mode(struct msm_dp *dp,
+				   struct drm_atomic_commit *state,
+				   struct drm_encoder *encoder,
+				   struct msm_dp_display_mode *dp_mode);
 
 int msm_dp_display_get_modes(struct msm_dp *msm_dp_display);
 bool msm_dp_display_check_video_test(struct msm_dp *msm_dp_display);
