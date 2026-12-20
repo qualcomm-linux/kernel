@@ -321,6 +321,7 @@ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel)
 	if (drm_dp_enhanced_frame_cap(dpcd))
 		link_info->capabilities |= DP_LINK_CAP_ENHANCED_FRAMING;
 
+	msm_dp_panel->link_info = *link_info;
 	msm_dp_panel_read_psr_cap(panel);
 
 	return rc;
