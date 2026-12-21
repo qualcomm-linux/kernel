@@ -9,6 +9,7 @@
 #include <drm/display/drm_dp_mst_helper.h>
 #include <linux/pm_runtime.h>
 
+#include "msm_kms.h"
 #include "dp_mst_drm.h"
 #include "dp_panel.h"
 
@@ -59,15 +60,18 @@ static void dp_mst_connector_destroy(struct drm_connector *connector)
 	kfree(mst_conn);
 }
 
-static void msm_dp_mst_connector_reset(struct drm_connector *connector)
+static struct drm_connector_state *
+msm_dp_mst_connector_create_state(struct drm_connector *connector)
 {
-	struct msm_dp_mst_connector_state *mst_state = kzalloc_obj(*mst_state);
+	struct msm_dp_mst_connector_state *mst_state;
 
-	if (connector->state)
-		__drm_atomic_helper_connector_destroy_state(connector->state);
+	mst_state = kzalloc_obj(*mst_state);
+	if (!mst_state)
+		return ERR_PTR(-ENOMEM);
 
-	kfree(connector->state);
-	__drm_atomic_helper_connector_reset(connector, mst_state ? &mst_state->base : NULL);
+	__drm_atomic_helper_connector_state_init(&mst_state->base, connector);
+
+	return &mst_state->base;
 }
 
 static struct drm_connector_state *
@@ -99,7 +103,7 @@ static void msm_dp_mst_connector_destroy_state(struct drm_connector *connector,
 }
 
 static const struct drm_connector_funcs msm_dp_drm_mst_connector_funcs = {
-	.reset = msm_dp_mst_connector_reset,
+	.atomic_create_state = msm_dp_mst_connector_create_state,
 	.destroy = dp_mst_connector_destroy,
 	.fill_modes = drm_helper_probe_single_connector_modes,
 	.atomic_duplicate_state = msm_dp_mst_connector_duplicate_state,
@@ -160,7 +164,7 @@ static enum drm_mode_status msm_dp_mst_connector_mode_valid(struct drm_connector
 	int required_pbn;
 
 	if (drm_connector_is_unregistered(connector))
-		return 0;
+		return MODE_ERROR;
 
 	mst_conn = to_dp_mst_connector(connector);
 	mst_port = mst_conn->mst_port;
@@ -307,15 +311,13 @@ void msm_dp_mst_stream_enable(struct drm_encoder *encoder,
 	}
 
 	rc = msm_dp_display_prepare_link(dp_display);
-	if (rc) {
+	if (rc)
 		drm_err(dp_display->drm_dev,
 			"[MST] stream:%u prepare_link failed rc=%d\n", panel->stream_id, rc);
-		return;
-	}
 
 	drm_dp_mst_update_slots(mst_state, DP_CAP_ANSI_8B10B);
 
-	rc = drm_dp_add_payload_part1(&mst->mst_mgr, mst_state, payload);
+	rc |= drm_dp_add_payload_part1(&mst->mst_mgr, mst_state, payload);
 	if (rc)
 		return;
 
@@ -373,6 +375,28 @@ void msm_dp_mst_stream_disable(struct drm_encoder *encoder,
 	drm_dp_check_act_status(&mst->mst_mgr);
 }
 
+static bool msm_dp_mst_link_needed(struct msm_dp_mst *mst,
+				   struct drm_atomic_commit *state)
+{
+	struct drm_connector_state *conn_state;
+	struct drm_crtc_state *crtc_state;
+	struct drm_connector *connector;
+	int i;
+
+	for_each_new_connector_in_state(state, connector, conn_state, i) {
+		if (connector->funcs != &msm_dp_drm_mst_connector_funcs ||
+		    to_dp_mst_connector(connector)->dp_mst != mst ||
+		    !conn_state->crtc)
+			continue;
+
+		crtc_state = drm_atomic_get_new_crtc_state(state, conn_state->crtc);
+		if (crtc_state && crtc_state->active)
+			return true;
+	}
+
+	return false;
+}
+
 void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 				    struct drm_atomic_commit *state)
 {
@@ -385,7 +409,7 @@ void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 
 	msm_dp_display_atomic_post_disable_helper(mst->msm_dp, panel);
 
-	if (!mst->msm_dp->mst_active)
+	if (!msm_dp_mst_link_needed(mst, state))
 		msm_dp_display_unprepare(mst->msm_dp);
 
 	panel->connector = NULL;
@@ -408,7 +432,7 @@ int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 	if (!conn_state->crtc)
 		return 0;
 
-	if (!drm_atomic_crtc_needs_modeset(crtc_state) || !crtc_state->active)
+	if (!drm_atomic_crtc_needs_modeset(crtc_state) || !crtc_state->enable)
 		return 0;
 
 	mst_state = drm_atomic_get_mst_topology_state(crtc_state->state, &mst->mst_mgr);
@@ -454,6 +478,20 @@ int msm_dp_mst_attach_encoder(struct msm_dp *dp_display, unsigned int stream_id,
 	return 0;
 }
 
+void msm_dp_mst_suspend(struct msm_dp *dp_display)
+{
+	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
+
+	drm_dp_mst_topology_mgr_suspend(&mst->mst_mgr);
+}
+
+int msm_dp_mst_resume(struct msm_dp *dp_display)
+{
+	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
+
+	return drm_dp_mst_topology_mgr_resume(&mst->mst_mgr, true);
+}
+
 int msm_dp_mst_display_set_mgr_state(struct msm_dp *dp_display, bool state)
 {
 	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
@@ -490,7 +528,9 @@ void msm_dp_mst_display_hpd_irq(struct msm_dp *dp_display)
 		}
 
 		rc = drm_dp_mst_hpd_irq_handle_event(&mst->mst_mgr, esi, ack, &handled);
-		if (!handled)
+		if (esi[1] & DP_CP_IRQ)
+			ack[1] |= DP_CP_IRQ;
+		if (!ack[1])
 			break;
 
 		rc = drm_dp_dpcd_write_byte(mst->dp_aux, esi_res, ack[1]);
@@ -503,52 +543,79 @@ void msm_dp_mst_display_hpd_irq(struct msm_dp *dp_display)
 	}
 }
 
+/* Whether @conn is an MST connector of @mst that is enabled in @state. */
+static bool msm_dp_mst_conn_enabled(struct drm_connector *conn,
+				    struct msm_dp_mst *mst,
+				    struct drm_atomic_commit *state)
+{
+	struct drm_connector_state *conn_state;
+
+	if (conn->funcs != &msm_dp_drm_mst_connector_funcs ||
+	    to_dp_mst_connector(conn)->dp_mst != mst)
+		return false;
+
+	conn_state = drm_atomic_get_new_connector_state(state, conn) ?: conn->state;
+
+	return conn_state->crtc;
+}
+
 static struct drm_encoder *
 msm_dp_mst_atomic_best_encoder(struct drm_connector *connector, struct drm_atomic_commit *state)
 {
-	struct msm_dp_mst_connector *mst_conn = to_dp_mst_connector(connector);
-	struct msm_dp_mst *mst = mst_conn->dp_mst;
-	struct drm_connector_state *conn_state;
-	struct drm_connector *iter;
+	struct msm_dp_mst *mst = to_dp_mst_connector(connector)->dp_mst;
 	struct drm_connector_list_iter conn_iter;
-	u32 stream_mask = 0;
-	u32 i;
+	struct drm_encoder *enc = NULL;
+	struct drm_connector *iter;
+	unsigned long used = 0;
+	int stream;
 
-	conn_state = drm_atomic_get_new_connector_state(state, connector);
-	if (!conn_state)
-		return NULL;
+	/*
+	 * The core calls this twice per check, and relies on seeing the encoder
+	 * change to run steal_encoder(). So decide from the committed encoders
+	 * only, never write the connector state, and make the result depend
+	 * only on which connectors are enabled in @state.
+	 *
+	 * A connector that stays enabled keeps its stream.
+	 */
+	if (connector->state->best_encoder)
+		return connector->state->best_encoder;
 
-	if (conn_state->best_encoder)
-		return conn_state->best_encoder;
-
+	/* Reserve the streams kept by the other connectors that stay enabled. */
 	drm_connector_list_iter_begin(connector->dev, &conn_iter);
 	drm_for_each_connector_iter(iter, &conn_iter) {
-		struct drm_connector_state *peer_state;
-		int stream_id;
-
-		if (iter == connector ||
-		    iter->funcs != &msm_dp_drm_mst_connector_funcs ||
-		    to_dp_mst_connector(iter)->dp_mst != mst)
+		if (!msm_dp_mst_conn_enabled(iter, mst, state) ||
+		    !iter->state->best_encoder)
 			continue;
 
-		peer_state = drm_atomic_get_new_connector_state(state, iter) ?: iter->state;
-		if (!peer_state || !peer_state->crtc || !peer_state->best_encoder)
-			continue;
-
-		stream_id = msm_dp_mst_encoder_stream_id(mst, peer_state->best_encoder);
-		if (stream_id >= 0 && stream_id < mst->max_streams)
-			stream_mask |= BIT(stream_id);
+		stream = msm_dp_mst_encoder_stream_id(mst, iter->state->best_encoder);
+		if (stream >= 0)
+			__set_bit(stream, &used);
 	}
 	drm_connector_list_iter_end(&conn_iter);
 
-	for (i = 0; i < mst->max_streams; i++) {
-		if (!(stream_mask & BIT(i))) {
-			conn_state->best_encoder = mst->mst_encoders[i].enc;
-			return mst->mst_encoders[i].enc;
-		}
-	}
+	/*
+	 * Hand out the remaining streams to the newly enabled connectors in
+	 * connector list order, lowest stream first, until we reach @connector.
+	 */
+	drm_connector_list_iter_begin(connector->dev, &conn_iter);
+	drm_for_each_connector_iter(iter, &conn_iter) {
+		if (!msm_dp_mst_conn_enabled(iter, mst, state) ||
+		    iter->state->best_encoder)
+			continue;
 
-	return NULL;
+		stream = find_first_zero_bit(&used, mst->max_streams);
+		if (stream >= mst->max_streams)
+			break;
+
+		if (iter == connector) {
+			enc = mst->mst_encoders[stream].enc;
+			break;
+		}
+		__set_bit(stream, &used);
+	}
+	drm_connector_list_iter_end(&conn_iter);
+
+	return enc;
 }
 
 /* DRM MST callbacks */
@@ -566,6 +633,7 @@ msm_dp_mst_add_connector(struct drm_dp_mst_topology_mgr *mgr,
 {
 	struct msm_dp_mst *mst = container_of(mgr, struct msm_dp_mst, mst_mgr);
 	struct drm_device *dev = mst->msm_dp->drm_dev;
+	struct drm_connector_state *conn_state;
 	struct msm_dp_mst_connector *mst_conn;
 	struct drm_connector *connector;
 	int rc, i;
@@ -584,7 +652,13 @@ msm_dp_mst_add_connector(struct drm_dp_mst_topology_mgr *mgr,
 	mst_conn->dp_mst = mst;
 
 	drm_connector_helper_add(connector, &msm_dp_drm_mst_connector_helper_funcs);
-	connector->funcs->reset(connector);
+
+	conn_state = connector->funcs->atomic_create_state(connector);
+	if (IS_ERR(conn_state)) {
+		rc = PTR_ERR(conn_state);
+		goto err_connector;
+	}
+	connector->state = conn_state;
 
 	/* add all encoders as possible encoders */
 	for (i = 0; i < mst->max_streams; i++) {
@@ -602,8 +676,6 @@ msm_dp_mst_add_connector(struct drm_dp_mst_topology_mgr *mgr,
 
 	drm_object_attach_property(&connector->base,
 				   dev->mode_config.path_property, 0);
-	drm_object_attach_property(&connector->base,
-				   dev->mode_config.tile_property, 0);
 	drm_connector_set_path_property(connector, pathprop);
 
 	drm_dbg_kms(dev, "[MST] add_connector done conn:%d max_streams:%u\n",
@@ -676,4 +748,47 @@ void msm_dp_mst_mgr_destroy(struct msm_dp *dp_display)
 	mutex_destroy(&mst->mst_lock);
 	dp_display->msm_dp_mst = NULL;
 	kfree(mst);
+}
+
+unsigned int msm_dp_mst_get_max_streams(struct msm_dp *dp_display)
+{
+	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
+
+	return mst ? mst->max_streams : 1;
+}
+
+int msm_dp_mst_atomic_check(struct drm_atomic_commit *state)
+{
+	struct msm_drm_private *priv = state->dev->dev_private;
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(priv->kms->dp); i++) {
+		struct msm_dp *dp = priv->kms->dp[i];
+		struct drm_connector_state *conn_state;
+		struct msm_dp_mst *mst;
+
+		if (!dp || !dp->msm_dp_mst)
+			continue;
+
+		conn_state = drm_atomic_get_new_connector_state(state, dp->connector);
+		if (!conn_state)
+			continue;
+
+		mst = dp->msm_dp_mst;
+		ret = drm_dp_mst_root_conn_atomic_check(conn_state, &mst->mst_mgr);
+		if (ret)
+			return ret;
+	}
+
+	return drm_dp_mst_atomic_check(state);
+}
+
+void msm_dp_mst_atomic_wait_for_dependencies(struct drm_atomic_commit *state)
+{
+	drm_dp_mst_atomic_wait_for_dependencies(state);
+}
+
+int msm_dp_mst_atomic_setup_commit(struct drm_atomic_commit *state)
+{
+	return drm_dp_mst_atomic_setup_commit(state);
 }

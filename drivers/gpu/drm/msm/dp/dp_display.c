@@ -309,7 +309,10 @@ static void msm_dp_display_mst_enable(struct msm_dp_display_private *dp)
 	}
 
 	msm_dp->mst_active = true;
-	msm_dp_mst_display_set_mgr_state(msm_dp, true);
+
+	ret = msm_dp_mst_display_set_mgr_state(msm_dp, true);
+	if (ret < 0)
+		msm_dp->mst_active = false;
 }
 
 static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
@@ -331,7 +334,7 @@ static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
 	if (rc)
 		goto end;
 
-	if (msm_dp_ctrl_get_stream_cnt(dp->ctrl) > 1)
+	if (msm_dp_mst_get_max_streams(&dp->msm_dp_display) > 1)
 		mst_mode = drm_dp_read_mst_cap(dp->aux, dp->panel->dpcd);
 
 	if (mst_mode != DRM_DP_MST) {
@@ -539,7 +542,7 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
 		drm_edid_connector_update(dp->msm_dp_display.connector, NULL);
 
 	/* triggered by irq_hdp with sink_count = 0 */
-	if (dp->link->sink_count == 0)
+	if (dp->link->sink_count == 0 || !dp->msm_dp_display.link_ready)
 		msm_dp_display_host_phy_exit(dp);
 
 	/*
@@ -583,6 +586,14 @@ static int msm_dp_irq_hpd_handle(struct msm_dp_display_private *dp)
 	drm_dbg_dp(dp->drm_dev, "Before, type=%d, sink_count=%d\n",
 			dp->msm_dp_display.connector_type,
 			dp->link->sink_count);
+
+	/* IRQ_HPD handling accesses the sink over AUX; require an active PHY. */
+	if (!dp->phy_initialized) {
+		drm_dbg_dp(dp->drm_dev,
+			"skip IRQ_HPD: plugged=%d phy_initialized=%d\n",
+			dp->plugged, dp->phy_initialized);
+		return 0;
+	}
 
 	if (dp->msm_dp_display.mst_active) {
 		msm_dp_mst_display_hpd_irq(&dp->msm_dp_display);
@@ -630,6 +641,7 @@ struct msm_dp_panel *msm_dp_display_get_panel(struct msm_dp *msm_dp_display,
 	}
 
 	dp_panel->stream_id = stream_id;
+	dp_panel->hw_revision = dp->panel->hw_revision;
 
 	return dp_panel;
 }
@@ -744,6 +756,9 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 
 	if (msm_dp_display->is_edp)
 		msm_dp_hpd_plug_handle(dp);
+
+	if (!msm_dp_display_is_plugged(msm_dp_display))
+		return -ENOTCONN;
 
 	/* Serialized by modeset lock or mst_lock. */
 	if (msm_dp_display->link_ready)
@@ -890,7 +905,7 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
 	link_info = &msm_dp_display->link->link_caps;
 
-	is_yuv_420 = drm_mode_is_420_only(&dp->connector->display_info, mode);
+	is_yuv_420 = drm_mode_is_420_only(info, mode);
 
 	/*
 	 * YUV 420 is carried over DP by signalling the colorimetry through a
@@ -907,7 +922,7 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	if (mode_pclk_khz > DP_MAX_PIXEL_CLK_KHZ)
 		return MODE_CLOCK_HIGH;
 
-	mode_bpp = dp->connector->display_info.bpc * num_components;
+	mode_bpp = info->bpc * num_components;
 	if (!mode_bpp)
 		mode_bpp = default_bpp;
 
@@ -1041,6 +1056,15 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
 
 	guard(mutex)(&priv->plugged_lock);
 
+	if (!dp->is_edp && !priv->phy_initialized) {
+		status = priv->plugged ? connector_status_connected :
+					connector_status_disconnected;
+		drm_dbg_dp(dp->drm_dev,
+			"detect skipped: external DP PHY is off, plugged=%d\n",
+			priv->plugged);
+		return status;
+	}
+
 	ret = pm_runtime_resume_and_get(&dp->pdev->dev);
 	if (ret) {
 		DRM_ERROR("failed to pm_runtime_resume\n");
@@ -1086,7 +1110,7 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
 	}
 
 	/* Mark SST connector as disconnected in DP boot-up case */
-	if (msm_dp_ctrl_get_stream_cnt(priv->ctrl) > 1 &&
+	if (msm_dp_mst_get_max_streams(&priv->msm_dp_display) > 1 &&
 	    drm_dp_read_mst_cap(priv->aux, dpcd) == DRM_DP_MST)
 		status = connector_status_disconnected;
 
@@ -1375,7 +1399,7 @@ static int msm_dp_display_get_io(struct msm_dp_display_private *display)
 	return 0;
 }
 
-int msm_dp_get_mst_max_stream(struct msm_dp *msm_dp_display)
+int msm_dp_get_dt_stream_cnt(struct msm_dp *msm_dp_display)
 {
 	struct msm_dp_display_private *dp;
 
@@ -1384,14 +1408,13 @@ int msm_dp_get_mst_max_stream(struct msm_dp *msm_dp_display)
 	return msm_dp_ctrl_get_stream_cnt(dp->ctrl);
 }
 
-int msm_dp_mst_register(struct msm_dp *msm_dp_display)
+int msm_dp_mst_register(struct msm_dp *msm_dp_display, unsigned int max_streams)
 {
 	struct msm_dp_display_private *dp;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
-	return msm_dp_mst_mgr_init(msm_dp_display, dp->link,
-				   msm_dp_ctrl_get_stream_cnt(dp->ctrl), dp->aux);
+	return msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
 }
 
 void msm_dp_mst_unregister(struct msm_dp *msm_dp_display)
@@ -1527,10 +1550,62 @@ static int msm_dp_pm_runtime_resume(struct device *dev)
 	return 0;
 }
 
+static int msm_dp_pm_suspend(struct device *dev)
+{
+	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+	bool mst_active;
+
+	scoped_guard(mutex, &dp->plugged_lock)
+		mst_active = msm_dp_display->mst_active;
+
+	if (mst_active) {
+		msm_dp_mst_suspend(msm_dp_display);
+
+		scoped_guard(mutex, &dp->plugged_lock) {
+			if (!drm_WARN_ON(dp->drm_dev, msm_dp_display->link_ready))
+				msm_dp_display_host_phy_exit(dp);
+		}
+	}
+
+	return pm_runtime_force_suspend(dev);
+}
+
+static int msm_dp_pm_resume(struct device *dev)
+{
+	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+	bool mst_active;
+	int ret;
+
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
+
+	scoped_guard(mutex, &dp->plugged_lock) {
+		mst_active = msm_dp_display->mst_active;
+		if (mst_active)
+			msm_dp_display_host_phy_init(dp);
+	}
+
+	if (!mst_active || msm_dp_mst_resume(msm_dp_display) >= 0)
+		return 0;
+
+	drm_dbg_dp(dp->drm_dev, "Failed to resume MST topology\n");
+
+	msm_dp_hpd_unplug_handle(dp);
+
+	scoped_guard(mutex, &dp->plugged_lock)
+		msm_dp_display_host_phy_exit(dp);
+
+	drm_kms_helper_hotplug_event(dp->drm_dev);
+
+	return 0;
+}
+
 static const struct dev_pm_ops msm_dp_pm_ops = {
 	SET_RUNTIME_PM_OPS(msm_dp_pm_runtime_suspend, msm_dp_pm_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
-				pm_runtime_force_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(msm_dp_pm_suspend, msm_dp_pm_resume)
 };
 
 static struct platform_driver msm_dp_display_driver = {
@@ -1760,7 +1835,7 @@ void msm_dp_display_unprepare(struct msm_dp *msm_dp_display)
 
 	msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
 
-	if (dp->link->sink_count == 0)
+	if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
 		/* re-init the PHY so that we can listen to Dongle disconnect */
 		msm_dp_ctrl_reinit_phy(dp->ctrl);
 	else
