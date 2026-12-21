@@ -14,6 +14,7 @@
 #include "qcom-dcc-shikra-config.h"
 #include "qcom-dcc-nord-config.h"
 #include "qcom-dcc-eliza-config.h"
+#include "qcom-dcc-hamoa-config.h"
 
 #define DEV_NAME "qcom-dcc"
 
@@ -24,15 +25,6 @@ static const struct dcc_pdata kaanapali_pdata = {
 	.size		= 0x1000,
 	.ram_base	= 0x10080000,
 	.ram_size	= 0x8000,
-	.dcc_offset	= 0x0,
-	.map_ver	= 0x3,
-};
-
-static const struct dcc_pdata hamoa_pdata = {
-	.base		= 0x100ff000,
-	.size		= 0x1000,
-	.ram_base	= 0x10080000,
-	.ram_size	= 0x18000,
 	.dcc_offset	= 0x0,
 	.map_ver	= 0x3,
 };
