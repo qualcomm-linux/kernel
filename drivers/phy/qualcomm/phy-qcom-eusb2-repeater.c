@@ -3,6 +3,7 @@
  * Copyright (c) 2023, Linaro Limited
  */
 
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
@@ -154,7 +155,25 @@ static int eusb2_repeater_init(struct phy *phy)
 	if (ret)
 		return ret;
 
+	/*
+	 * The bootloader leaves the repeater enabled, and its supplies are
+	 * shared and always on, so a device attached across reboot keeps the
+	 * repeater in its previous link state. Toggle EN_CTL1 to reset it
+	 * before the PHY re-initialises the eUSB2 link.
+	 */
+	regmap_write(regmap, base + EUSB2_EN_CTL1, 0);
+	usleep_range(100, 200);
 	regmap_write(regmap, base + EUSB2_EN_CTL1, EUSB2_RPTR_EN);
+
+	/*
+	 * CM.Lx is prohibited once the repeater has entered an Lx state, so the
+	 * host-mode CM.Lx programming must be applied before the PHY and
+	 * controller come up. set_mode() runs only after xHCI has powered the
+	 * port, which is too late for a device attached at boot;
+	 * set_mode(DEVICE) clears it again.
+	 */
+	regmap_write(regmap, base + EUSB2_FORCE_VAL_5, V_CLK_19P2M_EN);
+	regmap_write(regmap, base + EUSB2_FORCE_EN_5, F_CLK_19P2M_EN);
 
 	/* Write registers from init table */
 	for (int i = 0; i < rptr->cfg->init_tbl_num; i++)
@@ -185,7 +204,7 @@ static int eusb2_repeater_init(struct phy *phy)
 
 	/* Wait for status OK */
 	ret = regmap_read_poll_timeout(regmap, base + EUSB2_RPTR_STATUS, poll_val,
-				       poll_val & RPTR_OK, 10, 5);
+				       poll_val & RPTR_OK, 10, 1000);
 	if (ret)
 		dev_err(rptr->dev, "initialization timed-out\n");
 
