@@ -287,6 +287,7 @@ static int sc8280xp_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	case QUINARY_MI2S_RX ... QUINARY_MI2S_TX:
 	case DISPLAY_PORT_RX_0:
 	case DISPLAY_PORT_RX_1 ... DISPLAY_PORT_RX_7:
+	case AIF_MI2S_RX_0 ... AIF_MI2S_TX_12:
 		break;
 	default:
 		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
