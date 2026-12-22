@@ -1534,6 +1534,7 @@ static const struct qmp_usb_offsets qmp_usb_offsets_v8 = {
 	.serdes		= 0,
 	.pcs		= 0x0400,
 	.pcs_usb	= 0x1200,
+	.pcs_aon	= 0x1400,
 	.tx		= 0x0e00,
 	.rx		= 0x1000,
 };
