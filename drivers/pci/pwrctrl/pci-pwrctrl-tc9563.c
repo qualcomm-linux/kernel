@@ -800,13 +800,31 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 	if (ret)
 		goto remove_i2c;
 
+	/*
+	 * The PCIe host powers on TC9563 from its resume_noirq callback and
+	 * the switch is configured over I2C, so the I2C adapter must resume
+	 * before and suspend after the PCIe host. DL_FLAG_PM_RUNTIME extends
+	 * this to runtime PM, for when the host supports runtime suspend.
+	 *
+	 * The link is released with device_link_remove() rather than through
+	 * the returned pointer, as the driver core frees it if the adapter is
+	 * unregistered first.
+	 */
+	if (!device_link_add(dev->parent, &tc9563->adapter->dev,
+			     DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME)) {
+		ret = dev_err_probe(dev, -EINVAL,
+				    "Failed to link PCIe host to I2C adapter\n");
+		goto remove_i2c;
+	}
+
 	ret = devm_pci_pwrctrl_device_set_ready(dev, &tc9563->pwrctrl);
 	if (ret)
-		goto power_off;
+		goto remove_link;
 
 	return 0;
 
-power_off:
+remove_link:
+	device_link_remove(dev->parent, &tc9563->adapter->dev);
 	tc9563_pwrctrl_power_off(&tc9563->pwrctrl);
 remove_i2c:
 	i2c_put_adapter(tc9563->adapter);
@@ -819,6 +837,7 @@ static void tc9563_pwrctrl_remove(struct platform_device *pdev)
 	struct pci_pwrctrl_tc9563 *tc9563 = container_of(pwrctrl,
 					struct pci_pwrctrl_tc9563, pwrctrl);
 
+	device_link_remove(pdev->dev.parent, &tc9563->adapter->dev);
 	tc9563_pwrctrl_power_off(&tc9563->pwrctrl);
 	i2c_put_adapter(tc9563->adapter);
 }
