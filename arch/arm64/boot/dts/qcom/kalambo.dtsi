@@ -21,6 +21,35 @@
 /delete-node/ &cpu_pd5;
 /delete-node/ &cpu_scp_lpri1;
 /delete-node/ &apss_funnel_in0;
+/delete-node/ &thermal_aoss_2;
+/delete-node/ &thermal_aoss_3;
+/delete-node/ &thermal_cpu_1_0_0;
+/delete-node/ &thermal_cpu_1_0_1;
+/delete-node/ &thermal_cpu_1_1_0;
+/delete-node/ &thermal_cpu_1_1_1;
+/delete-node/ &thermal_cpu_1_2_0;
+/delete-node/ &thermal_cpu_1_2_1;
+/delete-node/ &thermal_cpu_1_3_0;
+/delete-node/ &thermal_cpu_1_3_1;
+/delete-node/ &thermal_cpu_1_4_0;
+/delete-node/ &thermal_cpu_1_4_1;
+/delete-node/ &thermal_cpu_1_5_0;
+/delete-node/ &thermal_cpu_1_5_1;
+/delete-node/ &thermal_cpullc_1_0;
+/delete-node/ &thermal_cpullc_1_1;
+/delete-node/ &thermal_gpu_2_0;
+/delete-node/ &thermal_gpu_2_1;
+/delete-node/ &thermal_gpu_2_2;
+/delete-node/ &thermal_gpuss_2;
+/delete-node/ &thermal_gpuss_3;
+/delete-node/ &thermal_gpuss_4;
+/delete-node/ &thermal_qmx_1_0;
+/delete-node/ &thermal_qmx_1_1;
+/delete-node/ &thermal_qmx_1_2;
+/delete-node/ &thermal_qmx_1_3;
+/delete-node/ &thermal_qmx_1_4;
+/delete-node/ &tsens2;
+/delete-node/ &tsens3;
 
 / {
 	/delete-node/ etm-0;
@@ -142,4 +171,16 @@
 &pdp0_mbox {
 	reg = <0x0 0x17610000 0x0 0x8000>,
 	      <0x0 0x1a980000 0x0 0x8000>;
+};
+
+&thermal_gpuss_0 {
+	thermal-sensors = <&tsens5 7>;
+};
+
+&thermal_gpuss_1 {
+	thermal-sensors = <&tsens5 8>;
+};
+
+&tsens5 {
+	#qcom,sensors = <9>;
 };
