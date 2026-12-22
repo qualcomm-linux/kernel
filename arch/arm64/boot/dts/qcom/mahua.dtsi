@@ -508,7 +508,7 @@
 };
 
 &thermal_zones {
-	gpuss-2-thermal {
+	thermal_gpuss_2: gpuss-2-thermal {
 		polling-delay-passive = <100>;
 
 		thermal-sensors = <&tsens5 12>;
@@ -535,7 +535,7 @@
 		};
 	};
 
-	gpuss-3-thermal {
+	thermal_gpuss_3: gpuss-3-thermal {
 		polling-delay-passive = <100>;
 
 		thermal-sensors = <&tsens5 13>;
@@ -562,7 +562,7 @@
 		};
 	};
 
-	gpuss-4-thermal {
+	thermal_gpuss_4: gpuss-4-thermal {
 		polling-delay-passive = <100>;
 
 		thermal-sensors = <&tsens5 14>;
