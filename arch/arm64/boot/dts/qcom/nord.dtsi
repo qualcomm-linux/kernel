@@ -7803,7 +7803,7 @@
 		};
 	};
 
-	tpdm-nsp2-cdsp-llm {
+	nsp2_tpdm0: tpdm-nsp2-cdsp-llm {
 		compatible = "qcom,coresight-static-tpdm";
 		label = "tpdm_nsp2_cdsp_llm";
 
@@ -7818,7 +7818,7 @@
 		};
 	};
 
-	tpdm-nsp2-cdsp-llm2 {
+	nsp2_tpdm1: tpdm-nsp2-cdsp-llm2 {
 		compatible = "qcom,coresight-static-tpdm";
 		label = "tpdm_nsp2_cdsp_llm2";
 
@@ -7833,7 +7833,7 @@
 		};
 	};
 
-	tpdm-nsp3-cdsp-llm {
+	nsp3_tpdm0: tpdm-nsp3-cdsp-llm {
 		compatible = "qcom,coresight-static-tpdm";
 		label = "tpdm_nsp3_cdsp_llm";
 
@@ -7848,7 +7848,7 @@
 		};
 	};
 
-	tpdm-nsp3-cdsp-llm2 {
+	nsp3_tpdm1: tpdm-nsp3-cdsp-llm2 {
 		compatible = "qcom,coresight-static-tpdm";
 		label = "tpdm_nsp3_cdsp_llm2";
 
