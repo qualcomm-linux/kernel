@@ -124,9 +124,6 @@ struct dpu_global_state {
 
 	struct dpu_rm *rm;
 
-	/* Commits updating this resource state, held until it is destroyed. */
-	struct drm_crtc_commit *pending_commits[MAX_CRTCS];
-
 	uint32_t pingpong_to_crtc_id[PINGPONG_MAX - PINGPONG_0];
 	uint32_t mixer_to_crtc_id[LM_MAX - LM_0];
 	uint32_t ctl_to_crtc_id[CTL_MAX - CTL_0];
@@ -135,6 +132,10 @@ struct dpu_global_state {
 	uint32_t cdm_to_crtc_id;
 
 	uint32_t sspp_to_crtc_id[SSPP_MAX - SSPP_NONE];
+
+	/* Reference to the commit that released each unowned SSPP, or NULL */
+	struct drm_crtc_commit *sspp_release_commit[SSPP_MAX - SSPP_NONE];
+
 	uint32_t cwb_to_crtc_id[CWB_MAX - CWB_0];
 };
 
