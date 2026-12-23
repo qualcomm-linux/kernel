@@ -2478,7 +2478,7 @@
 				/* 8.0 GT/s x2 */
 				opp-16000000-3 {
 					opp-hz = /bits/ 64 <16000000>;
-					required-opps = <&rpmhpd_opp_nom>;
+					required-opps = <&rpmhpd_opp_svs_l1>;
 					opp-peak-kBps = <1969000 1>;
 					opp-level = <3>;
 				};
@@ -2729,7 +2729,7 @@
 				/* 5.0 GT/s x4 */
 				opp-20000000-2 {
 					opp-hz = /bits/ 64 <20000000>;
-					required-opps = <&rpmhpd_opp_low_svs>;
+					required-opps = <&rpmhpd_opp_svs_l1>;
 					opp-peak-kBps = <2000000 1>;
 					opp-level = <2>;
 				};
@@ -2745,7 +2745,7 @@
 				/* 8.0 GT/s x2 */
 				opp-16000000-3 {
 					opp-hz = /bits/ 64 <16000000>;
-					required-opps = <&rpmhpd_opp_nom>;
+					required-opps = <&rpmhpd_opp_svs_l1>;
 					opp-peak-kBps = <1969000 1>;
 					opp-level = <3>;
 				};
@@ -2753,7 +2753,7 @@
 				/* 8.0 GT/s x4 */
 				opp-32000000-3 {
 					opp-hz = /bits/ 64 <32000000>;
-					required-opps = <&rpmhpd_opp_nom>;
+					required-opps = <&rpmhpd_opp_svs_l1>;
 					opp-peak-kBps = <3938000 1>;
 					opp-level = <3>;
 				};
