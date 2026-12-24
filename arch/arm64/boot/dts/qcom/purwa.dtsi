@@ -40,18 +40,6 @@
 /delete-node/ &thermal_gpuss_5;
 /delete-node/ &thermal_gpuss_6;
 /delete-node/ &thermal_gpuss_7;
-/delete-node/ &etm8;
-/delete-node/ &etm9;
-/delete-node/ &etm10;
-/delete-node/ &etm11;
-/delete-node/ &cluster2_funnel_l1;
-/delete-node/ &cluster2_funnel_l2;
-/delete-node/ &cluster2_etf;
-/delete-node/ &cluster2_rep_2_0;
-/delete-node/ &cluster2_rep_2_1;
-/delete-node/ &cluster2_rep_2_2;
-/delete-node/ &cluster2_rep_2_3;
-/delete-node/ &apss_funnel_in2;
 
 &camss {
 	compatible = "qcom,x1p42100-camss";
