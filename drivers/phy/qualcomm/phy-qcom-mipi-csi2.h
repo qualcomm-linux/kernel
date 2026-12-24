@@ -10,7 +10,8 @@
 
 #include <linux/phy/phy.h>
 
-#define CSI2_MAX_DATA_LANES 4
+#define CSI2_MAX_DATA_LANES	4
+#define CSI2_DEFAULT_CLK_LANE	7
 
 struct mipi_csi2phy_lane {
 	u8 pos;
@@ -52,6 +53,11 @@ struct mipi_csi2phy_device_regs {
 	const u32 common_regs_offset;
 };
 
+struct mipi_csi2_genpd {
+	const char *name;
+	bool scaled;
+};
+
 struct mipi_csi2phy_soc_cfg {
 	const struct mipi_csi2phy_hw_ops *ops;
 	const struct mipi_csi2phy_device_regs reg_info;
@@ -62,11 +68,8 @@ struct mipi_csi2phy_soc_cfg {
 	const char ** const clk_names;
 	const unsigned int num_clk;
 
-	const char * const opp_clk;
-	const char * const timer_clk;
-
-	const char ** const genpd_names;
-	const unsigned int num_genpd_names;
+	const struct mipi_csi2_genpd *genpds;
+	const unsigned int num_genpds;
 };
 
 struct mipi_csi2phy_device {
@@ -81,8 +84,7 @@ struct mipi_csi2phy_device {
 	u32 timer_clk_rate;
 
 	struct regulator_bulk_data *supplies;
-	struct device **pds;
-	unsigned int num_pds;
+	struct dev_pm_domain_list *pd_list;
 
 	const struct mipi_csi2phy_soc_cfg *soc_cfg;
 	struct mipi_csi2phy_stream_cfg stream_cfg;
