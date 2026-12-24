@@ -38,7 +38,7 @@
 #define SPR_INPUT_DATA_TAIL_SIZE	1
 #define SPR_INPUT_DATA_SIZE		1
 #define SPR_OUTPUT_DATA_SIZE	2
-#define MAX_CORE_NUM			12
+#define MAX_CORE_NUM			18
 
 #define INPUT_DATA_BY_HLOS		0x00C0FFEE
 #define FORMAT_VERSION_1		0x1
@@ -102,12 +102,16 @@ struct reg_dump_data {
 struct msm_dump_table {
 	uint32_t version;
 	uint32_t num_entries;
-	struct msm_dump_entry entries[MAX_NUM_ENTRIES];
+	union {
+		struct msm_dump_entry entries[MAX_NUM_ENTRIES];
+		struct msm_dump_entry_wp entries_wp[MAX_NUM_ENTRIES];
+	};
 };
 
 struct msm_memory_dump {
 	uint64_t table_phys;
 	struct msm_dump_table *table;
+	bool entry_wp;
 };
 
 /**
@@ -790,19 +794,37 @@ uint32_t msm_dump_table_version(void)
 }
 EXPORT_SYMBOL_GPL(msm_dump_table_version);
 
+/*
+ * SoCs with more than 16 cores use struct msm_dump_entry_wp, which
+ * carries an instance_id to tell the per-core entries sharing one id apart.
+ */
+static void msm_dump_add_entry(struct msm_dump_table *table, u32 id,
+			       u32 type, u64 addr, u64 instance_id)
+{
+	u32 i = table->num_entries;
+
+	if (memdump.entry_wp) {
+		table->entries_wp[i].id = id;
+		table->entries_wp[i].type = type;
+		table->entries_wp[i].addr = addr;
+		table->entries_wp[i].instance_id = instance_id;
+	} else {
+		table->entries[i].id = id;
+		table->entries[i].type = type;
+		table->entries[i].addr = addr;
+	}
+	table->num_entries++;
+}
+
 static int msm_dump_table_register(struct msm_dump_entry *entry)
 {
-	struct msm_dump_entry *e;
 	struct msm_dump_table *table = memdump.table;
 
 	if (!table || table->num_entries >= MAX_NUM_ENTRIES)
 		return -EINVAL;
 
-	e = &table->entries[table->num_entries];
-	e->id = entry->id;
-	e->type = MSM_DUMP_TYPE_TABLE;
-	e->addr = entry->addr;
-	table->num_entries++;
+	msm_dump_add_entry(table, entry->id, MSM_DUMP_TYPE_TABLE,
+			   entry->addr, 0);
 
 	return 0;
 }
@@ -812,6 +834,7 @@ static struct msm_dump_table *msm_dump_get_table(enum msm_dump_table_ids id)
 	struct msm_dump_table *table = memdump.table;
 	int i;
 	unsigned long offset;
+	u64 addr = 0;
 
 	if (!table) {
 		pr_err("mem dump base table does not exist\n");
@@ -819,15 +842,21 @@ static struct msm_dump_table *msm_dump_get_table(enum msm_dump_table_ids id)
 	}
 
 	for (i = 0; i < MAX_NUM_ENTRIES; i++) {
-		if (table->entries[i].id == id)
+		if (memdump.entry_wp && table->entries_wp[i].id == id) {
+			addr = table->entries_wp[i].addr;
 			break;
+		}
+		if (!memdump.entry_wp && table->entries[i].id == id) {
+			addr = table->entries[i].addr;
+			break;
+		}
 	}
-	if (i == MAX_NUM_ENTRIES || !table->entries[i].addr) {
+	if (i == MAX_NUM_ENTRIES || !addr) {
 		pr_err("mem dump base table entry %d invalid\n", id);
 		return ERR_PTR(-EINVAL);
 	}
 
-	offset = table->entries[i].addr - memdump.table_phys;
+	offset = addr - memdump.table_phys;
 	/* Get the apps table pointer */
 	table = (void *)memdump.table + offset;
 
@@ -835,9 +864,9 @@ static struct msm_dump_table *msm_dump_get_table(enum msm_dump_table_ids id)
 }
 
 static int register_dump_table_entry(enum msm_dump_table_ids id,
-					struct msm_dump_entry *entry)
+				     struct msm_dump_entry *entry,
+				     u64 instance_id)
 {
-	struct msm_dump_entry *e;
 	struct msm_dump_table *table;
 
 	table = msm_dump_get_table(id);
@@ -847,11 +876,8 @@ static int register_dump_table_entry(enum msm_dump_table_ids id,
 	if (!table || table->num_entries >= MAX_NUM_ENTRIES)
 		return -EINVAL;
 
-	e = &table->entries[table->num_entries];
-	e->id = entry->id;
-	e->type = MSM_DUMP_TYPE_DATA;
-	e->addr = entry->addr;
-	table->num_entries++;
+	msm_dump_add_entry(table, entry->id, MSM_DUMP_TYPE_DATA,
+			   entry->addr, instance_id);
 
 	return 0;
 }
@@ -865,7 +891,7 @@ static int register_dump_table_entry(enum msm_dump_table_ids id,
 int msm_dump_data_register_nominidump(enum msm_dump_table_ids id,
 			   struct msm_dump_entry *entry)
 {
-	return register_dump_table_entry(id, entry);
+	return register_dump_table_entry(id, entry, 0);
 }
 EXPORT_SYMBOL_GPL(msm_dump_data_register_nominidump);
 
@@ -935,12 +961,12 @@ static int cpuss_regdump_init(struct device *dev,
 }
 
 static int sprs_dump_init(struct device *dev,
-		void *dump_vaddr, u32 size, u32 id)
+		void *dump_vaddr, u32 size, u32 core_num)
 {
 	struct cpuss_dump_data *cpudata = dev_get_drvdata(dev);
-	int core_num = 0;
 
-	core_num = id - SPR_DUMP_CPU0;
+	if (core_num >= MAX_CORE_NUM)
+		return -EINVAL;
 
 	cpudata->sprdata[core_num] = devm_kzalloc(dev,
 		sizeof(struct sprs_dump_data), GFP_KERNEL);
@@ -953,7 +979,7 @@ static int sprs_dump_init(struct device *dev,
 }
 
 static int cpuss_dump_init(struct platform_device *pdev,
-		void *dump_vaddr, u32 size, u32 id)
+		void *dump_vaddr, u32 size, u32 id, u32 core_num)
 {
 	struct cpuss_dump_data *cpudata = dev_get_drvdata(&pdev->dev);
 	static int initialized;
@@ -972,7 +998,7 @@ static int cpuss_dump_init(struct platform_device *pdev,
 		if (!cpuss_regdump_init(&pdev->dev, dump_vaddr, size))
 			initialized |= PERCORE_REG_INITIALIZED;
 	} else {
-		if (!sprs_dump_init(&pdev->dev, dump_vaddr, size, id))
+		if (!sprs_dump_init(&pdev->dev, dump_vaddr, size, core_num))
 			initialized |= SPRS_INITIALIZED;
 	}
 
@@ -1116,7 +1142,7 @@ static int mem_dump_alloc(struct platform_device *pdev)
 	struct msm_dump_data *dump_data;
 	struct msm_dump_entry dump_entry;
 	size_t total_size;
-	u32 size, id;
+	u32 size, id, instance_id;
 	int i, ret, no_of_nodes;
 	phys_addr_t phys_addr;
 	void *dump_vaddr;
@@ -1143,6 +1169,7 @@ static int mem_dump_alloc(struct platform_device *pdev)
 	dump_vaddr = page_to_virt(reserved_page);
 
 	memset(dump_vaddr, 0x0, total_size);
+	memdump.entry_wp = table->entry_wp;
 	ret = qcom_tzmem_shm_bridge_create(phys_addr, total_size, &shm_bridge_handle);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to create shm bridge.ret=%d\n", ret);
@@ -1170,6 +1197,7 @@ static int mem_dump_alloc(struct platform_device *pdev)
 	for (i = 0; i < table->num_of_items; i++) {
 		size = table->items[i].size;
 		id = table->items[i].dump_id;
+		instance_id = table->items[i].instance_id;
 		dump_data = dump_vaddr;
 		dump_data->addr = phys_addr + MSM_DUMP_DATA_SIZE;
 		dump_data->len = size;
@@ -1177,16 +1205,21 @@ static int mem_dump_alloc(struct platform_device *pdev)
 		strscpy(dump_data->name, table->items[i].name,
 					sizeof(table->items[i].name));
 		dump_entry.addr = phys_addr;
-		ret = msm_dump_data_register_nominidump(MSM_DUMP_TABLE_APPS,
-					&dump_entry);
+		ret = register_dump_table_entry(MSM_DUMP_TABLE_APPS,
+					&dump_entry, instance_id);
 		if (ret)
 			dev_err(&pdev->dev, "Data dump setup failed, id = %d\n",
 				id);
 
+		/*
+		 * Per-core SPR entries either use SPR_DUMP_CPU0 + core as id,
+		 * or share SPR_DUMP_CPU0 and carry the core in instance_id.
+		 */
 		if ((id == CPUSS_REGDUMP) ||
 				((id >= SPR_DUMP_CPU0) && (id <= SPR_DUMP_CPU11)))
 			initialized = cpuss_dump_init(pdev,
-				(dump_vaddr + MSM_DUMP_DATA_SIZE), size, id);
+				(dump_vaddr + MSM_DUMP_DATA_SIZE), size, id,
+				id - SPR_DUMP_CPU0 + instance_id);
 
 		dump_vaddr += (size + MSM_DUMP_DATA_SIZE);
 		phys_addr += (size  + MSM_DUMP_DATA_SIZE);
