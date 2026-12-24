@@ -350,6 +350,12 @@ static inline const char *msm_dsi_get_te_source(struct msm_dsi *msm_dsi)
 
 struct msm_dp;
 #ifdef CONFIG_DRM_MSM_DP
+void msm_dp_set_dsc_caps(struct msm_dp *dp, u8 num_encoders, u16 max_input_width);
+bool
+msm_dp_get_dsc_config(struct msm_dp *dp, struct drm_encoder *encoder,
+		      struct drm_atomic_commit *state,
+		      struct drm_dsc_config *dsc, u32 *num_encoders,
+		      u32 *extra_pclk);
 int __init msm_dp_register(void);
 void __exit msm_dp_unregister(void);
 int msm_dp_modeset_init(struct msm_dp *dp_display, struct drm_device *dev,
@@ -363,7 +369,7 @@ int msm_dp_mst_register(struct msm_dp *dp_display, unsigned int max_streams);
 void msm_dp_mst_unregister(struct msm_dp *dp_display);
 int msm_dp_mst_attach_encoder(struct msm_dp *dp_display, unsigned int stream_id,
 			      struct drm_encoder *encoder);
-void msm_dp_mst_stream_enable(struct drm_encoder *enc, struct drm_atomic_commit *state);
+int msm_dp_mst_stream_enable(struct drm_encoder *enc, struct drm_atomic_commit *state);
 void msm_dp_mst_stream_disable(struct drm_encoder *enc, struct drm_atomic_commit *state);
 void msm_dp_mst_stream_post_disable(struct drm_encoder *enc, struct drm_atomic_commit *state);
 int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
@@ -374,6 +380,20 @@ void msm_dp_mst_atomic_wait_for_dependencies(struct drm_atomic_commit *state);
 int msm_dp_mst_atomic_setup_commit(struct drm_atomic_commit *state);
 
 #else
+static inline void msm_dp_set_dsc_caps(struct msm_dp *dp, u8 num_encoders,
+				       u16 max_input_width)
+{
+}
+
+static inline bool
+msm_dp_get_dsc_config(struct msm_dp *dp, struct drm_encoder *encoder,
+		      struct drm_atomic_commit *state,
+		      struct drm_dsc_config *dsc, u32 *num_encoders,
+		      u32 *extra_pclk)
+{
+	return false;
+}
+
 static inline int __init msm_dp_register(void)
 {
 	return -EINVAL;
@@ -426,9 +446,11 @@ static inline int msm_dp_mst_attach_encoder(struct msm_dp *dp_display,
 	return -EINVAL;
 }
 
-static inline void msm_dp_mst_stream_enable(struct drm_encoder *enc,
-					     struct drm_atomic_commit *state)
-{}
+static inline int msm_dp_mst_stream_enable(struct drm_encoder *enc,
+					   struct drm_atomic_commit *state)
+{
+	return -EINVAL;
+}
 static inline void msm_dp_mst_stream_disable(struct drm_encoder *enc,
 					     struct drm_atomic_commit *state) {}
 static inline void msm_dp_mst_stream_post_disable(struct drm_encoder *enc,

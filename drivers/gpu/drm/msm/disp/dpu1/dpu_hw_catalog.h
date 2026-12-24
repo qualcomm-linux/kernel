@@ -24,6 +24,9 @@
 #define DPU_MAX_IMG_WIDTH 0x3fff
 #define DPU_MAX_IMG_HEIGHT 0x3fff
 
+/* Conservative input-width limit for one DPU hard DSC encoder. */
+#define DPU_MAX_DSC_ENCODER_WIDTH 2560
+
 #define DPU_1_x_MAX_PINGPONG_WIDTH	4096
 #define DPU_6_x_MAX_PINGPONG_WIDTH	5120
 #define DPU_8_x_MAX_PINGPONG_0_WIDTH	8960

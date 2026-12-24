@@ -122,6 +122,7 @@ config DRM_MSM_DP
 	select RATIONAL
 	select DRM_DISPLAY_DP_AUX_BUS
 	select DRM_DISPLAY_DP_HELPER
+	select DRM_DISPLAY_DSC_HELPER
 	default y
 	help
 	  Compile in support for DP driver in MSM DRM driver. DP external
