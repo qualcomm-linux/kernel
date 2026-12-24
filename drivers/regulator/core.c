@@ -1401,6 +1401,7 @@ static int machine_constraints_current(struct regulator_dev *rdev,
 }
 
 static int _regulator_do_enable(struct regulator_dev *rdev);
+static unsigned int _regulator_get_off_on_delay(struct regulator_dev *rdev);
 
 static int notif_set_limit(struct regulator_dev *rdev,
 			   int (*set)(struct regulator_dev *, int, int, bool),
@@ -1695,7 +1696,7 @@ static int set_machine_constraints(struct regulator_dev *rdev,
 
 		if (rdev->constraints->always_on)
 			rdev->use_count++;
-	} else if (rdev->desc->off_on_delay) {
+	} else if (_regulator_get_off_on_delay(rdev)) {
 		rdev->last_off = ktime_get();
 	}
 
@@ -2069,6 +2070,13 @@ static int _regulator_get_enable_time(struct regulator_dev *rdev)
 	if (rdev->desc->ops->enable_time)
 		return rdev->desc->ops->enable_time(rdev);
 	return rdev->desc->enable_time;
+}
+
+static unsigned int _regulator_get_off_on_delay(struct regulator_dev *rdev)
+{
+	if (rdev->constraints && rdev->constraints->off_on_delay)
+		return rdev->constraints->off_on_delay;
+	return rdev->desc->off_on_delay;
 }
 
 static struct regulator_supply_alias *regulator_find_supply_alias(
@@ -2985,6 +2993,7 @@ static inline int _regulator_check_status_enabled(struct regulator_dev *rdev)
 static int _regulator_do_enable(struct regulator_dev *rdev)
 {
 	int ret, delay;
+	unsigned int off_on_delay;
 
 	/* Query before enabling in case configuration dependent.  */
 	ret = _regulator_get_enable_time(rdev);
@@ -2997,11 +3006,12 @@ static int _regulator_do_enable(struct regulator_dev *rdev)
 
 	trace_regulator_enable(rdev_get_name(rdev));
 
-	if (rdev->desc->off_on_delay) {
+	off_on_delay = _regulator_get_off_on_delay(rdev);
+	if (off_on_delay) {
 		/* if needed, keep a distance of off_on_delay from last time
 		 * this regulator was disabled.
 		 */
-		ktime_t end = ktime_add_us(rdev->last_off, rdev->desc->off_on_delay);
+		ktime_t end = ktime_add_us(rdev->last_off, off_on_delay);
 		s64 remaining = ktime_us_delta(end, ktime_get_boottime());
 
 		if (remaining > 0)
@@ -3243,7 +3253,7 @@ static int _regulator_do_disable(struct regulator_dev *rdev)
 			return ret;
 	}
 
-	if (rdev->desc->off_on_delay)
+	if (_regulator_get_off_on_delay(rdev))
 		rdev->last_off = ktime_get_boottime();
 
 	trace_regulator_disable_complete(rdev_get_name(rdev));
@@ -5550,26 +5560,26 @@ EXPORT_SYMBOL_GPL(regulator_bulk_free);
 static void regulator_handle_critical(struct regulator_dev *rdev,
 				      unsigned long event)
 {
-	const char *reason = NULL;
+	enum psc_reason pscr;
 
 	if (!rdev->constraints->system_critical)
 		return;
 
 	switch (event) {
 	case REGULATOR_EVENT_UNDER_VOLTAGE:
-		reason = "System critical regulator: voltage drop detected";
+		pscr = PSCR_UNDER_VOLTAGE;
 		break;
 	case REGULATOR_EVENT_OVER_CURRENT:
-		reason = "System critical regulator: over-current detected";
+		pscr = PSCR_OVER_CURRENT;
 		break;
 	case REGULATOR_EVENT_FAIL:
-		reason = "System critical regulator: unknown error";
+		pscr = PSCR_REGULATOR_FAILURE;
+		break;
+	default:
+		pscr = PSCR_UNKNOWN;
 	}
 
-	if (!reason)
-		return;
-
-	hw_protection_trigger(reason,
+	hw_protection_trigger(pscr,
 			      rdev->constraints->uv_less_critical_window_ms);
 }
 
