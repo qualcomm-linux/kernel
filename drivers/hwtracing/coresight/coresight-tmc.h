@@ -258,9 +258,6 @@ struct sysfs_read_ops;
  *		(after crash) by default.
  * @crash_mdata: Reserved memory for storing tmc crash metadata.
  *		 Used by ETR/ETF.
- * @cpumask:	CPU mask representing the CPUs related to this TMC.
- * @devid:	TMC variant ID inferred from the device configuration register.
- * @desc_name:	Name to be used while creating crash interface.
  * @etr_buf_list: List that is used to manage allocated etr_buf.
  * @reading_node: Available buffer_node for byte-cntr reading.
  * @sysfs_ops:	Read operations for sysfs mode.
@@ -294,9 +291,6 @@ struct tmc_drvdata {
 	struct etr_buf		*perf_buf;
 	struct tmc_resrv_buf	resrv_buf;
 	struct tmc_resrv_buf	crash_mdata;
-	struct cpumask		*cpumask;
-	u32			devid;
-	const char		*desc_name;
 	struct list_head	etr_buf_list;
 	struct etr_buf_node	*reading_node;
 	const struct sysfs_read_ops	*sysfs_ops;
