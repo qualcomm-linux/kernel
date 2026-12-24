@@ -512,13 +512,15 @@ static int mhi_get_er_index(struct mhi_controller *mhi_cntrl,
 	return -ENOENT;
 }
 
-static int mhi_init_bw_scale(struct mhi_controller *mhi_cntrl,
-			     int bw_scale_db)
+static int mhi_init_bw_scale(struct mhi_controller *mhi_cntrl, u32 chdb_offset)
 {
 	struct device *dev = &mhi_cntrl->mhi_dev->dev;
 	struct mhi_event *mhi_event;
 	u32 bw_cfg_offset, val;
-	int er_index, i;
+	int er_index, i, bw_scale_db = 0;
+
+	if (!mhi_cntrl->bw_scale)
+		return 0;
 
 	bw_cfg_offset = mhi_find_capability(mhi_cntrl, MHI_BW_SCALE_CAP_ID);
 	if (!bw_cfg_offset)
@@ -528,12 +530,10 @@ static int mhi_init_bw_scale(struct mhi_controller *mhi_cntrl,
 	if (er_index < 0)
 		return er_index;
 
-	/* Initialize BW scale event ring resources */
 	mhi_event = mhi_cntrl->mhi_event;
 	for (i = 0; i < mhi_cntrl->total_ev_rings; i++, mhi_event++) {
 		if (mhi_event->data_type == MHI_ER_BW_SCALE) {
-			INIT_WORK(&mhi_event->work, mhi_process_ev_work);
-			mutex_init(&mhi_event->mutex);
+			bw_scale_db = mhi_event->doorbell;
 			break;
 		}
 	}
@@ -547,6 +547,8 @@ static int mhi_init_bw_scale(struct mhi_controller *mhi_cntrl,
 
 	mhi_write_reg(mhi_cntrl, mhi_cntrl->regs, bw_cfg_offset, val);
 
+	mhi_cntrl->bw_scale_db = mhi_cntrl->regs + chdb_offset + (8 * bw_scale_db);
+
 	dev_dbg(dev, "Bandwidth scaling setup complete with event ring: %d\n",
 		er_index);
 
@@ -556,7 +558,7 @@ static int mhi_init_bw_scale(struct mhi_controller *mhi_cntrl,
 int mhi_init_mmio(struct mhi_controller *mhi_cntrl)
 {
 	u32 val, chdb_offset;
-	int i, ret, doorbell = 0;
+	int i, ret;
 	struct mhi_chan *mhi_chan;
 	struct mhi_event *mhi_event;
 	void __iomem *base = mhi_cntrl->regs;
@@ -692,16 +694,9 @@ int mhi_init_mmio(struct mhi_controller *mhi_cntrl)
 		return ret;
 	}
 
-	if (mhi_cntrl->get_misc_doorbell)
-		doorbell = mhi_cntrl->get_misc_doorbell(mhi_cntrl, MHI_ER_BW_SCALE);
-
-	if (doorbell > 0) {
-		ret = mhi_init_bw_scale(mhi_cntrl, doorbell);
-		if (!ret)
-			mhi_cntrl->bw_scale_db = base + chdb_offset + (8 * doorbell);
-		else
-			dev_warn(dev, "Failed to setup bandwidth scaling: %d\n", ret);
-	}
+	ret = mhi_init_bw_scale(mhi_cntrl, chdb_offset);
+	if (ret)
+		dev_warn(dev, "Failed to setup bandwidth scaling: %d\n", ret);
 
 	return 0;
 }
@@ -848,6 +843,7 @@ static int parse_ev_cfg(struct mhi_controller *mhi_cntrl,
 			mhi_event->process_event = mhi_process_ctrl_ev_ring;
 			break;
 		case MHI_ER_BW_SCALE:
+			mhi_event->doorbell = event_cfg->doorbell;
 			mhi_event->process_event = mhi_process_bw_scale_ev_ring;
 			break;
 		default:
@@ -1077,7 +1073,9 @@ int mhi_register_controller(struct mhi_controller *mhi_cntrl,
 			tasklet_init(&mhi_event->task, mhi_ctrl_ev_task,
 				     (ulong)mhi_event);
 		} else if (mhi_event->data_type == MHI_ER_BW_SCALE) {
-			/* BW scale resources will be initialized in mhi_init_mmio() if capability exists */
+			/* Sleeps in pcie_set_target_speed(), so no tasklet */
+			INIT_WORK(&mhi_event->work, mhi_process_ev_work);
+			mutex_init(&mhi_event->mutex);
 		} else {
 			tasklet_init(&mhi_event->task, mhi_ev_task,
 				     (ulong)mhi_event);
@@ -1179,7 +1177,7 @@ void mhi_unregister_controller(struct mhi_controller *mhi_cntrl)
 		sysfs_remove_file(&mhi_dev->dev.kobj, &dev_attr_trigger_edl.attr);
 
 	destroy_workqueue(mhi_cntrl->hiprio_wq);
-	
+
 	/* Clean up BW scale resources */
 	mhi_event = mhi_cntrl->mhi_event;
 	for (i = 0; i < mhi_cntrl->total_ev_rings; i++, mhi_event++) {

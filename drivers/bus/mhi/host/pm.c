@@ -524,7 +524,6 @@ skip_mhi_reset:
 		if (mhi_event->offload_ev)
 			continue;
 		disable_irq(mhi_cntrl->irq[mhi_event->irq]);
-		tasklet_kill(&mhi_event->task);
 		if (mhi_event->data_type == MHI_ER_BW_SCALE)
 			cancel_work_sync(&mhi_event->work);
 		else

@@ -1135,7 +1135,8 @@ send_bw_scale_resp:
 			link_info.target_link_width, ret);
 
 	write_lock_bh(&mhi_cntrl->pm_lock);
-	mhi_write_reg(mhi_cntrl, mhi_cntrl->bw_scale_db, 0, response);
+	if (likely(MHI_DB_ACCESS_VALID(mhi_cntrl)))
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->bw_scale_db, 0, response);
 	write_unlock_bh(&mhi_cntrl->pm_lock);
 
 	if (dev_wake_held) {

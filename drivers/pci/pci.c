@@ -6014,11 +6014,12 @@ int pcie_link_speed_mbps(struct pci_dev *pdev)
 EXPORT_SYMBOL(pcie_link_speed_mbps);
 
 /**
- * pci_lnkctl2_bus_speed - convert Link Control 2 Target Link Speed to pci_bus_speed
- * @speed: Target Link Speed (TLS) value from Link Control 2 register (0-4 for Gen1-Gen5)
+ * pci_lnkctl2_bus_speed - convert Link Control 2 TLS to pci_bus_speed
+ * @speed: Target Link Speed (TLS) value from the Link Control 2 register
+ *         (1 for 2.5 GT/s up to 6 for 64 GT/s)
  *
- * Convert the Target Link Speed (TLS) field value from the Link Control 2 register
- * to the corresponding enum pci_bus_speed.
+ * Convert the Target Link Speed (TLS) field value from the Link Control 2
+ * register to the corresponding enum pci_bus_speed.
  *
  * Return: pci_bus_speed corresponding to the TLS value
  */

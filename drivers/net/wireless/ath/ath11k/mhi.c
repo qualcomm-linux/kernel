@@ -78,6 +78,7 @@ static struct mhi_event_config ath11k_mhi_events_qca6390[] = {
 		.irq = 1,
 		.mode = MHI_DB_BRST_DISABLE,
 		.data_type = MHI_ER_BW_SCALE,
+		.doorbell = MHI_BW_SCALE_CHAN_DB,
 		.priority = 2,
 		.hardware_event = false,
 		.client_managed = false,
@@ -323,15 +324,6 @@ static void ath11k_mhi_op_write_reg(struct mhi_controller *mhi_cntrl,
 	writel(val, addr);
 }
 
-static int ath11k_mhi_op_get_misc_doorbell(struct mhi_controller *mhi_cntrl,
-					   enum mhi_er_data_type type)
-{
-	if (type == MHI_ER_BW_SCALE)
-		return MHI_BW_SCALE_CHAN_DB;
-
-	return -EOPNOTSUPP;
-}
-
 static int ath11k_mhi_op_bw_scale(struct mhi_controller *mhi_cntrl,
 				  struct mhi_link_info *link_info)
 {
@@ -424,7 +416,6 @@ int ath11k_mhi_register(struct ath11k_pci *ab_pci)
 	mhi_ctrl->read_reg = ath11k_mhi_op_read_reg;
 	mhi_ctrl->write_reg = ath11k_mhi_op_write_reg;
 	mhi_ctrl->bw_scale = ath11k_mhi_op_bw_scale;
-	mhi_ctrl->get_misc_doorbell = ath11k_mhi_op_get_misc_doorbell;
 
 	switch (ab->hw_rev) {
 	case ATH11K_HW_QCN9074_HW10:

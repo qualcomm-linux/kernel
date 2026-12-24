@@ -226,7 +226,7 @@
 
 #define MHI_BW_SCALE_RESULT(status, seq)	(FIELD_PREP(GENMASK(11, 8), status) | \
 						FIELD_PREP(GENMASK(7, 0), seq))
-#define MHI_BW_SCALE_NACK			0xF
+#define MHI_BW_SCALE_NACK			0xf
 
 enum mhi_pkt_type {
 	MHI_PKT_TYPE_INVALID = 0x0,
