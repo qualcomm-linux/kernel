@@ -791,9 +791,16 @@ static struct dpu_hw_sspp *dpu_rm_try_sspp(struct dpu_rm *rm,
 					   struct dpu_rm_sspp_requirements *reqs,
 					   unsigned int type)
 {
+	const struct dpu_global_state *old_global_state;
+	struct drm_private_state *old_priv_state;
 	uint32_t crtc_id = crtc->base.id;
 	struct dpu_hw_sspp *hw_sspp;
-	int i;
+	u32 old_crtc_id;
+	int i, found = -1;
+
+	old_priv_state = drm_atomic_get_old_private_obj_state(global_state->base.state,
+							      global_state->base.obj);
+	old_global_state = to_dpu_global_state(old_priv_state);
 
 	for (i = 0; i < ARRAY_SIZE(rm->hw_sspp); i++) {
 		if (!rm->hw_sspp[i])
@@ -820,12 +827,27 @@ static struct dpu_hw_sspp *dpu_rm_try_sspp(struct dpu_rm *rm,
 		if (reqs->rot90 && !(hw_sspp->cap->features & DPU_SSPP_INLINE_ROTATION))
 			continue;
 
-		global_state->sspp_to_crtc_id[i] = crtc_id;
+		/*
+		 * Another CRTC gives this up in the same commit, but still scans
+		 * it out. Take it only if no other SSPP of this type is free.
+		 */
+		old_crtc_id = old_global_state->sspp_to_crtc_id[i];
+		if (old_crtc_id && old_crtc_id != crtc_id) {
+			if (found < 0)
+				found = i;
+			continue;
+		}
 
-		return rm->hw_sspp[i];
+		found = i;
+		break;
 	}
 
-	return NULL;
+	if (found < 0)
+		return NULL;
+
+	global_state->sspp_to_crtc_id[found] = crtc_id;
+
+	return rm->hw_sspp[found];
 }
 
 /**
