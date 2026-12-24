@@ -261,8 +261,6 @@ struct sysfs_read_ops;
  * @cpumask:	CPU mask representing the CPUs related to this TMC.
  * @devid:	TMC variant ID inferred from the device configuration register.
  * @desc_name:	Name to be used while creating crash interface.
- * @dev:	pointer to the device associated with this TMC.
- * @link:	link to the delay_probed list.
  * @etr_buf_list: List that is used to manage allocated etr_buf.
  * @reading_node: Available buffer_node for byte-cntr reading.
  * @sysfs_ops:	Read operations for sysfs mode.
@@ -299,8 +297,6 @@ struct tmc_drvdata {
 	struct cpumask		*cpumask;
 	u32			devid;
 	const char		*desc_name;
-	struct device		*dev;
-	struct list_head	link;
 	struct list_head	etr_buf_list;
 	struct etr_buf_node	*reading_node;
 	const struct sysfs_read_ops	*sysfs_ops;
