@@ -8,8 +8,8 @@
 
 #include <dt-bindings/gpio/gpio.h>
 
-/ {
-        vmmc_sdc: regulator-dummy {
+&{/} {
+	vmmc_sdc: regulator-mmc-sdc {
 		compatible = "regulator-fixed";
 
 		regulator-name = "vmmc_sdc";
@@ -64,9 +64,9 @@
 };
 
 &tlmm {
-        sd_cd: sd-cd-state {
-                pins = "gpio11";
-                function = "gpio";
-                bias-pull-up;
-        };
+	sd_cd: sd-cd-state {
+		pins = "gpio11";
+		function = "gpio";
+		bias-pull-up;
+	};
 };
