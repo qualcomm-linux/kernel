@@ -1,0 +1,111 @@
+FastRPC functional kselftest
+===========================
+
+This collection adapts the separately installed Qualcomm fastrpc_test payload
+to kselftest. It does not include vendor binaries or rebuild DSP firmware.
+The meta-qcom fastrpc and fastrpc-tests packages provide the runtime, listeners,
+three host test libraries and matching Hexagon skeletons. The kernel's UAPI is
+used directly by fastrpc_caps to query architecture and unsigned-PD support.
+
+Build and install
+-----------------
+
+  make ARCH=arm64 O=/absolute/build headers
+  make -C tools/testing/selftests TARGETS=fastrpc FORCE_TARGETS=1 \
+       ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=/absolute/build \
+       USERLDFLAGS=-static KSFT_INSTALL_PATH=/absolute/install install
+
+Run after booting the target with matching drivers, DT, DSP firmware and DSP
+shell libraries. Drivers may be built in; any modules must belong to the
+booted kernel. This selftest does not load modules, boot remote processors,
+install packages, trigger SSR, or change firmware search paths.
+
+  cd /opt/kselftest-fastrpc
+  ./run_kselftest.sh -c fastrpc
+
+Each ready legacy domain (ADSP=0, MDSP=1, SDSP=2, CDSP=3) is tried once per
+selected PD mode. Four results are emitted per combination: calculator, HAP,
+multithreading, and invocation integrity. These are the packaged library
+verdicts, not independent assertions about every internal SDK subcase. The
+invocation gate catches nonzero exits, missing/duplicate verdicts and unexpected
+test libraries, including the old runner's last-result-only exit-code problem.
+Both legacy "Success in ..." and newer "[PASS] ..." formats are understood.
+
+For fastrpc.sh itself, exit 0 means at least one functional test passed, with
+no failures. It does not mean every domain or PD was covered; always retain
+SKIP counts. Exit 1 means failure. Exit 4 means no functional tests ran
+successfully and all were skipped. Individual unsupported tests remain SKIP.
+The standard outer run_kselftest.sh returns 0 for an all-SKIP collection too;
+check its TAP SKIP/PASS results, not only its process exit status.
+Logs and before/after dmesg are retained under /tmp/fastrpc-ksft.*; kernel logs
+are diagnostic evidence, not parsed into an automatic verdict from possibly
+unrelated old messages.
+
+Capability and prerequisite handling
+-----------------------------------
+
+* No endpoint: SKIP during automatic discovery, FAIL if explicitly requested.
+* An existing non-character or inaccessible endpoint, a capability timeout,
+  or unexpected ioctl failure: FAIL.
+* ENOTTY/EOPNOTSUPP capability queries: unknown capability, not a device failure.
+* Firmware ARCH_VER 0x68/0x75 selects v68/v75. Other values require a confirmed
+  compatible explicit override. The test never tries every skeleton blindly.
+* Firmware reports unsigned PD unsupported: SKIP. If support is unknown it is
+  skipped unless FASTRPC_TRY_UNKNOWN_PD=1. Signed PD has no capability bit here;
+  its actual invocation determines success or failure. A signed-load failure
+  is not automatically relabeled "unsupported".
+* Missing external binaries, host test fixtures, compatible skeletons, or
+  listener executable: SKIP with a provisioning reason, not PASS.
+* Test crashes, timeouts, dlopen errors, missing results, or payload failures
+  after execution starts: FAIL. A zero exit with all tests skipped is SKIP.
+* Additional endpoints (e.g. adsp1, cdsp1, gdsp0) are inventoried but are not
+  addressed using guessed domain IDs. This adapter targets the four-domain
+  payload shipped in the inspected initramfs; extend the mapping and fixtures
+  explicitly when a compatible new payload is provided.
+
+Configuration (environment)
+---------------------------
+
+FASTRPC_DOMAINS             Space-separated adsp/mdsp/sdsp/cdsp, default all.
+FASTRPC_PD_MODES            "signed unsigned" (default), or one of them.
+FASTRPC_ARCH                Explicit compatible skeleton: v68 or v75.
+FASTRPC_ARCH_ADSP           Per-domain override (also _MDSP, _SDSP, _CDSP).
+FASTRPC_TIMEOUT             Seconds per payload invocation, default 120.
+FASTRPC_CAPS_TIMEOUT        Seconds per capability query, default 15.
+FASTRPC_LOG_DIR             Parent for a unique log directory, default /tmp.
+FASTRPC_START_LISTENERS     1 (default): reuse existing daemon, or start own;
+                           0: caller manages listeners, no pgrep needed.
+FASTRPC_TRY_UNKNOWN_PD      1: attempt unsigned PD when capability is unknown.
+FASTRPC_TEST_BIN            Path/name of the installed fastrpc_test.
+FASTRPC_TEST_LIBDIR         Fixture directory, default /usr/lib/fastrpc_test.
+FASTRPC_SKEL_BASE           Default /usr/share/fastrpc_test.
+
+The test runner itself has compiled-in fixture directories. If a distro uses
+different paths, set the matching directories above AND use its corresponding
+fastrpc_test binary. Setting these overrides does not relocate that binary's
+compiled-in paths. The base image must provide its normal firmware shell and
+DSP dependency search paths (DSP_LIBRARY_PATH and any domain-specific paths).
+The selected skeleton path is prepended, preserving DSP_LIBRARY_PATH.
+
+The selftest starts a listener only when no process with its name exists;
+only a listener started by the selftest is stopped. pgrep and GNU-compatible
+timeout with -k are required for default operation. Each invocation and query
+has a timeout and kill grace. Firmware/driver tasks stuck in uninterruptible
+sleep can still require external lab supervision.
+
+Examples:
+
+  FASTRPC_DOMAINS=cdsp ./fastrpc/fastrpc.sh
+  FASTRPC_DOMAINS=adsp FASTRPC_PD_MODES=signed FASTRPC_ARCH_ADSP=v75 \
+      ./fastrpc/fastrpc.sh
+
+Increase the outer run_kselftest.sh timeout if raising per-invocation limits.
+The default outer timeout is 1200 seconds for all eight combinations.
+
+Extension points
+----------------
+
+Add kernel-only UAPI checks as separate TEST_GEN_PROGS, or add fixtures and
+explicit verdict expectations for new remote algorithms. Keep stress and SSR
+in separate opt-in collections. Vendor payload integration in a local kselftest
+tree does not imply that this collection has been accepted into mainline.
