@@ -138,19 +138,10 @@ bool msm_separate_gpu_kms_components(void)
 	}
 }
 
-static void msm_drm_priv_release(struct device *dev, void *res)
-{
-	/* The devres core frees the allocation after this callback. */
-}
-
-struct msm_drm_private *msm_drm_get_priv(struct device *dev)
-{
-	return devres_find(dev, msm_drm_priv_release, NULL, NULL);
-}
-
 static int msm_drm_uninit(struct device *dev)
 {
-	struct msm_drm_private *priv = msm_drm_get_priv(dev);
+	struct platform_device *pdev = to_platform_device(dev);
+	struct msm_drm_private *priv = platform_get_drvdata(pdev);
 	struct drm_device *ddev = priv->dev;
 
 	/*
@@ -191,7 +182,7 @@ static int msm_drm_uninit(struct device *dev)
 
 static int msm_drm_init(struct device *dev, const struct drm_driver *drv)
 {
-	struct msm_drm_private *priv = msm_drm_get_priv(dev);
+	struct msm_drm_private *priv = dev_get_drvdata(dev);
 	struct drm_device *ddev;
 	int ret;
 
@@ -1146,7 +1137,7 @@ static int add_gpu_components(struct device *dev,
 
 static int msm_drm_bind(struct device *dev)
 {
-	struct msm_drm_private *priv = msm_drm_get_priv(dev);
+	struct msm_drm_private *priv = dev_get_drvdata(dev);
 	const struct drm_driver *drv;
 
 	if (!priv->kms_init)
@@ -1184,8 +1175,7 @@ int msm_drv_probe(struct device *master_dev,
 
 	priv->kms = kms;
 	priv->kms_init = kms_init;
-	/* Register before component binding so priv survives unbind/rebind. */
-	devres_add(master_dev, priv);
+	dev_set_drvdata(master_dev, priv);
 
 	/* Add mdp components if we have KMS. */
 	if (kms_init) {

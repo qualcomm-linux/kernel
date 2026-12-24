@@ -2580,7 +2580,7 @@ err_memory:
 static int a6xx_gmu_bind(struct device *dev, struct device *master, void *data)
 {
 	int (*bind)(struct a6xx_gpu *gpu, struct device *dev) = of_device_get_match_data(dev);
-	struct msm_drm_private *priv = msm_drm_get_priv(master);
+	struct msm_drm_private *priv = dev_get_drvdata(master);
 	struct msm_gpu *gpu = dev_to_gpu(&priv->gpu_pdev->dev);
 
 	if (WARN_ON(!gpu))
@@ -2591,7 +2591,7 @@ static int a6xx_gmu_bind(struct device *dev, struct device *master, void *data)
 
 static void a6xx_gmu_unbind(struct device *dev, struct device *master, void *data)
 {
-	struct msm_drm_private *priv = msm_drm_get_priv(master);
+	struct msm_drm_private *priv = dev_get_drvdata(master);
 	struct msm_gpu *gpu = dev_to_gpu(&priv->gpu_pdev->dev);
 
 	a6xx_gmu_destroy(to_a6xx_gpu(to_adreno_gpu(gpu)));
