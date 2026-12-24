@@ -28,32 +28,18 @@ select:
   properties:
     compatible:
       contains:
-        enum:
-          - arm,coresight-dynamic-replicator
-          - arm,coresight-cpu-replicator
+        const: arm,coresight-dynamic-replicator
   required:
     - compatible
 
 allOf:
   - $ref: /schemas/arm/primecell.yaml#
 
-  - if:
-      properties:
-        compatible:
-          contains:
-            const: arm,coresight-cpu-replicator
-    then:
-      required:
-        - power-domains
-
 properties:
   compatible:
-    oneOf:
-      - items:
-          - const: arm,coresight-dynamic-replicator
-          - const: arm,primecell
-      - items:
-          - const: arm,coresight-cpu-replicator
+    items:
+      - const: arm,coresight-dynamic-replicator
+      - const: arm,primecell
 
   reg:
     maxItems: 1

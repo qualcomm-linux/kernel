@@ -342,6 +342,210 @@
 		};
 	};
 
+	etm-0 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu0>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm0_out: endpoint {
+					remote-endpoint = <&ncc0_0_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-1 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu1>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm1_out: endpoint {
+					remote-endpoint = <&ncc0_1_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-2 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu2>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm2_out: endpoint {
+					remote-endpoint = <&ncc0_2_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-3 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu3>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm3_out: endpoint {
+					remote-endpoint = <&ncc0_3_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-4 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu4>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm4_out: endpoint {
+					remote-endpoint = <&ncc1_0_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-5 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu5>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm5_out: endpoint {
+					remote-endpoint = <&ncc1_1_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-6 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu6>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm6_out: endpoint {
+					remote-endpoint = <&ncc1_2_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm-7 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu7>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm7_out: endpoint {
+					remote-endpoint = <&ncc1_3_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm8: etm-8 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu8>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm8_out: endpoint {
+					remote-endpoint = <&ncc2_0_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm9: etm-9 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu9>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm9_out: endpoint {
+					remote-endpoint = <&ncc2_1_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm10: etm-10 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu10>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm10_out: endpoint {
+					remote-endpoint = <&ncc2_2_rep_in>;
+				};
+			};
+		};
+	};
+
+	etm11: etm-11 {
+		compatible = "arm,coresight-etm4x-sysreg";
+
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+		cpu = <&cpu11>;
+		qcom,skip-power-up;
+
+		out-ports {
+			port {
+				etm11_out: endpoint {
+					remote-endpoint = <&ncc2_3_rep_in>;
+				};
+			};
+		};
+	};
+
 	firmware {
 		scm: scm {
 			compatible = "qcom,scm-x1e80100", "qcom,scm";
@@ -8939,7 +9143,7 @@
 			};
 		};
 
-		apss_funnel: funnel@12080000 {
+		funnel@12080000 {
 			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x12080000 0x0 0x1000>;
 
@@ -8966,7 +9170,7 @@
 					};
 				};
 
-				port@2 {
+				apss_funnel_port2: port@2 {
 					reg = <2>;
 
 					apss_funnel_in2: endpoint {
@@ -8978,83 +9182,14 @@
 			out-ports {
 				port {
 					apss_funnel_out: endpoint {
-						remote-endpoint =
-						<&funnel1_in4>;
-					};
-				};
-			};
-		};
-
-		etm@13021000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu0>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm0_out: endpoint {
-						remote-endpoint = <&ncc0_0_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm@13121000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu1>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm1_out: endpoint {
-						remote-endpoint = <&ncc0_1_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm@13221000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu2>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm2_out: endpoint {
-						remote-endpoint = <&ncc0_2_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm@13321000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu3>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm3_out: endpoint {
-						remote-endpoint = <&ncc0_3_rep_in>;
+						remote-endpoint = <&funnel1_in4>;
 					};
 				};
 			};
 		};
 
 		funnel@13401000 {
-			compatible = "arm,coresight-cpu-funnel";
+			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x13401000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9084,7 +9219,7 @@
 		};
 
 		tmc@13409000 {
-			compatible = "arm,coresight-cpu-tmc";
+			compatible = "arm,coresight-tmc", "arm,primecell";
 			reg = <0x0 0x13409000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9109,7 +9244,7 @@
 		};
 
 		replicator@13490000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x13490000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9134,7 +9269,7 @@
 		};
 
 		replicator@134a0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x134a0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9159,7 +9294,7 @@
 		};
 
 		replicator@134b0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x134b0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9184,7 +9319,7 @@
 		};
 
 		replicator@134c0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x134c0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9209,7 +9344,7 @@
 		};
 
 		funnel@134d0000 {
-			compatible = "arm,coresight-cpu-funnel";
+			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x134d0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9262,76 +9397,8 @@
 			};
 		};
 
-		etm@13521000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu4>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm4_out: endpoint {
-						remote-endpoint = <&ncc1_0_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm@13621000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu5>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm5_out: endpoint {
-						remote-endpoint = <&ncc1_1_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm@13721000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu6>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm6_out: endpoint {
-						remote-endpoint = <&ncc1_2_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm@13821000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu7>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm7_out: endpoint {
-						remote-endpoint = <&ncc1_3_rep_in>;
-					};
-				};
-			};
-		};
-
 		funnel@13901000 {
-			compatible = "arm,coresight-cpu-funnel";
+			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x13901000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9361,7 +9428,7 @@
 		};
 
 		tmc@13909000 {
-			compatible = "arm,coresight-cpu-tmc";
+			compatible = "arm,coresight-tmc", "arm,primecell";
 			reg = <0x0 0x13909000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9386,7 +9453,7 @@
 		};
 
 		replicator@13990000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x13990000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9411,7 +9478,7 @@
 		};
 
 		replicator@139a0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x139a0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9436,7 +9503,7 @@
 		};
 
 		replicator@139b0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x139b0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9461,7 +9528,7 @@
 		};
 
 		replicator@139c0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x139c0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9486,7 +9553,7 @@
 		};
 
 		funnel@139d0000 {
-			compatible = "arm,coresight-cpu-funnel";
+			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x139d0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9539,76 +9606,8 @@
 			};
 		};
 
-		etm8: etm@13a21000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu8>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm8_out: endpoint {
-						remote-endpoint = <&ncc2_0_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm9: etm@13b21000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu9>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm9_out: endpoint {
-						remote-endpoint = <&ncc2_1_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm10: etm@13c21000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu10>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm10_out: endpoint {
-						remote-endpoint = <&ncc2_2_rep_in>;
-					};
-				};
-			};
-		};
-
-		etm11: etm@13d21000 {
-			compatible = "arm,coresight-etm4x-sysreg";
-
-			clocks = <&aoss_qmp>;
-			clock-names = "apb_pclk";
-			cpu = <&cpu11>;
-			qcom,skip-power-up;
-
-			out-ports {
-				port {
-					etm11_out: endpoint {
-						remote-endpoint = <&ncc2_3_rep_in>;
-					};
-				};
-			};
-		};
-
 		cluster2_funnel_l2: funnel@13e01000 {
-			compatible = "arm,coresight-cpu-funnel";
+			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x13e01000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9638,7 +9637,7 @@
 		};
 
 		cluster2_etf: tmc@13e09000 {
-			compatible = "arm,coresight-cpu-tmc";
+			compatible = "arm,coresight-tmc", "arm,primecell";
 			reg = <0x0 0x13e09000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9663,7 +9662,7 @@
 		};
 
 		cluster2_rep_2_0: replicator@13e90000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x13e90000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9688,7 +9687,7 @@
 		};
 
 		cluster2_rep_2_1: replicator@13ea0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x13ea0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9713,7 +9712,7 @@
 		};
 
 		cluster2_rep_2_2: replicator@13eb0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x13eb0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9738,7 +9737,7 @@
 		};
 
 		cluster2_rep_2_3: replicator@13ec0000 {
-			compatible = "arm,coresight-cpu-replicator";
+			compatible = "arm,coresight-dynamic-replicator", "arm,primecell";
 			reg = <0x0 0x13ec0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
@@ -9763,7 +9762,7 @@
 		};
 
 		cluster2_funnel_l1: funnel@13ed0000 {
-			compatible = "arm,coresight-cpu-funnel";
+			compatible = "arm,coresight-dynamic-funnel", "arm,primecell";
 			reg = <0x0 0x13ed0000 0x0 0x1000>;
 
 			clocks = <&aoss_qmp>;
