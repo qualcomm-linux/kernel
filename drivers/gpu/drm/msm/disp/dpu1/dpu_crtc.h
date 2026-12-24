@@ -204,6 +204,7 @@ struct dpu_crtc {
  * @hw_ctls       : List of active ctl paths
  * @crc_source    : CRC source
  * @crc_frame_skip_count: Number of frames skipped before getting CRC
+ * @sspp_donor_mask: CRTCs that hand over an SSPP to this one in the same commit
  */
 struct dpu_crtc_state {
 	struct drm_crtc_state base;
@@ -225,6 +226,8 @@ struct dpu_crtc_state {
 
 	enum dpu_crtc_crc_source crc_source;
 	int crc_frame_skip_count;
+
+	u32 sspp_donor_mask;
 };
 
 #define to_dpu_crtc_state(x) \

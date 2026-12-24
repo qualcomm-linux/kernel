@@ -349,12 +349,17 @@ static struct drm_private_state *
 dpu_kms_global_duplicate_state(struct drm_private_obj *obj)
 {
 	struct dpu_global_state *state;
+	int i;
 
 	state = kmemdup(obj->state, sizeof(*state), GFP_KERNEL);
 	if (!state)
 		return NULL;
 
 	__drm_atomic_helper_private_obj_duplicate_state(obj, &state->base);
+
+	for (i = 0; i < ARRAY_SIZE(state->sspp_release_commit); i++)
+		if (state->sspp_release_commit[i])
+			drm_crtc_commit_get(state->sspp_release_commit[i]);
 
 	return &state->base;
 }
@@ -363,6 +368,11 @@ static void dpu_kms_global_destroy_state(struct drm_private_obj *obj,
 				      struct drm_private_state *state)
 {
 	struct dpu_global_state *dpu_state = to_dpu_global_state(state);
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(dpu_state->sspp_release_commit); i++)
+		if (dpu_state->sspp_release_commit[i])
+			drm_crtc_commit_put(dpu_state->sspp_release_commit[i]);
 
 	kfree(dpu_state);
 }
@@ -460,17 +470,108 @@ static int dpu_kms_check_mode_changed(struct msm_kms *kms, struct drm_atomic_com
 	return 0;
 }
 
-static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
+/*
+ * Record which commit releases an SSPP, and which CRTC hands one over to another
+ * within this commit.
+ */
+static int dpu_kms_atomic_commit_setup(struct msm_kms *kms, struct drm_atomic_commit *state)
 {
 	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	const struct dpu_global_state *old_global_state;
+	struct dpu_global_state *new_global_state;
+	struct drm_private_state *old_priv_state, *new_priv_state;
+	struct drm_crtc_state *crtc_state;
 	struct drm_crtc *crtc;
+	int i, j;
 
-	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
-		if (!crtc->state->active)
+	new_priv_state = drm_atomic_get_new_private_obj_state(state, &dpu_kms->global_state);
+	if (!new_priv_state)
+		return 0;
+
+	old_priv_state = drm_atomic_get_old_private_obj_state(state, &dpu_kms->global_state);
+	old_global_state = to_dpu_global_state(old_priv_state);
+	new_global_state = to_dpu_global_state(new_priv_state);
+
+	for (i = 0; i < ARRAY_SIZE(new_global_state->sspp_to_crtc_id); i++) {
+		u32 old_id = old_global_state->sspp_to_crtc_id[i];
+		u32 new_id = new_global_state->sspp_to_crtc_id[i];
+		u32 donor_mask = 0;
+
+		if (old_id == new_id)
 			continue;
 
-		trace_dpu_kms_commit(DRMID(crtc));
-		dpu_crtc_commit_kickoff(crtc);
+		/* A commit that takes the SSPP finds this in its old state. */
+		if (new_global_state->sspp_release_commit[i]) {
+			drm_crtc_commit_put(new_global_state->sspp_release_commit[i]);
+			new_global_state->sspp_release_commit[i] = NULL;
+		}
+
+		if (!old_id)
+			continue;
+
+		/* Async commits signal hw_done too early, before the flush. */
+		state->legacy_cursor_update = false;
+
+		/* CRTCs are checked in order, so the old owner comes first. */
+		for_each_new_crtc_in_state(state, crtc, crtc_state, j) {
+			if (crtc->base.id == old_id) {
+				donor_mask = drm_crtc_mask(crtc);
+				if (!new_id)
+					new_global_state->sspp_release_commit[i] =
+						drm_crtc_commit_get(crtc_state->commit);
+			} else if (crtc->base.id == new_id) {
+				to_dpu_crtc_state(crtc_state)->sspp_donor_mask |= donor_mask;
+			}
+		}
+	}
+
+	return 0;
+}
+
+/*
+ * Wait until the SSPPs that this commit starts to use are no longer scanned out
+ * by another CRTC.
+ */
+static void dpu_kms_prepare_commit(struct msm_kms *kms, struct drm_atomic_commit *state)
+{
+	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	const struct dpu_global_state *old_global_state;
+	struct drm_private_state *old_priv_state;
+	struct drm_plane_state *plane_state;
+	struct drm_plane *plane;
+	int i, j;
+
+	/* A later commit may already have freed the new global state. */
+	old_priv_state = drm_atomic_get_old_private_obj_state(state, &dpu_kms->global_state);
+	if (!old_priv_state)
+		return;
+
+	old_global_state = to_dpu_global_state(old_priv_state);
+
+	for_each_new_plane_in_state(state, plane, plane_state, i) {
+		const struct dpu_plane_state *pstate = to_dpu_plane_state(plane_state);
+
+		/* An invisible plane can have stale SSPP pointers. */
+		if (!plane_state->visible)
+			continue;
+
+		for (j = 0; j < PIPES_PER_PLANE; j++) {
+			const struct dpu_hw_sspp *sspp = pstate->pipe[j].sspp;
+			struct drm_crtc_commit *commit;
+
+			if (!sspp)
+				continue;
+
+			commit = old_global_state->sspp_release_commit[sspp->idx - SSPP_NONE];
+			if (!commit)
+				continue;
+
+			/* By hw_done, the other CRTC has latched its new state. */
+			if (!wait_for_completion_timeout(&commit->hw_done, 10 * HZ))
+				drm_err(dpu_kms->dev,
+					"[PLANE:%d:%s] timed out waiting for %s to be released\n",
+					plane->base.id, plane->name, sspp->cap->name);
+		}
 	}
 }
 
@@ -535,6 +636,26 @@ static void dpu_kms_wait_flush(struct msm_kms *kms, unsigned crtc_mask)
 
 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
 		dpu_kms_wait_for_commit_done(kms, crtc);
+}
+
+static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
+{
+	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+	struct drm_crtc *crtc;
+
+	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
+		if (!crtc->state->active)
+			continue;
+
+		/*
+		 * Let CRTCs that hand over an SSPP to this one latch first. They
+		 * have a lower index, so they have been flushed already.
+		 */
+		dpu_kms_wait_flush(kms, to_dpu_crtc_state(crtc->state)->sspp_donor_mask);
+
+		trace_dpu_kms_commit(DRMID(crtc));
+		dpu_crtc_commit_kickoff(crtc);
+	}
 }
 
 static const char *dpu_vsync_sources[] = {
@@ -1107,6 +1228,8 @@ static const struct msm_kms_funcs kms_funcs = {
 	.enable_commit   = dpu_kms_enable_commit,
 	.disable_commit  = dpu_kms_disable_commit,
 	.check_mode_changed = dpu_kms_check_mode_changed,
+	.atomic_commit_setup = dpu_kms_atomic_commit_setup,
+	.prepare_commit  = dpu_kms_prepare_commit,
 	.flush_commit    = dpu_kms_flush_commit,
 	.wait_flush      = dpu_kms_wait_flush,
 	.complete_commit = dpu_kms_complete_commit,

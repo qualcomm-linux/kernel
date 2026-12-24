@@ -132,6 +132,10 @@ struct dpu_global_state {
 	uint32_t cdm_to_crtc_id;
 
 	uint32_t sspp_to_crtc_id[SSPP_MAX - SSPP_NONE];
+
+	/* Reference to the commit that released each unowned SSPP, or NULL */
+	struct drm_crtc_commit *sspp_release_commit[SSPP_MAX - SSPP_NONE];
+
 	uint32_t cwb_to_crtc_id[CWB_MAX - CWB_0];
 };
 
