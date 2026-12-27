@@ -124,6 +124,9 @@ struct dpu_global_state {
 
 	struct dpu_rm *rm;
 
+	/* Commits updating this resource state, held until it is destroyed. */
+	struct drm_crtc_commit *pending_commits[MAX_CRTCS];
+
 	uint32_t pingpong_to_crtc_id[PINGPONG_MAX - PINGPONG_0];
 	uint32_t mixer_to_crtc_id[LM_MAX - LM_0];
 	uint32_t ctl_to_crtc_id[CTL_MAX - CTL_0];

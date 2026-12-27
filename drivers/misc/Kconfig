@@ -256,6 +256,8 @@ config HP_ILO
 config QCOM_COINCELL
 	tristate "Qualcomm coincell charger support"
 	depends on MFD_SPMI_PMIC || COMPILE_TEST
+	depends on SPMI
+	select REGMAP_SPMI
 	help
 	  This driver supports the coincell block found inside of
 	  Qualcomm PMICs.  The coincell charger provides a means to
@@ -274,6 +276,20 @@ config QCOM_FASTRPC
 	  make remote method invocations across processor boundary to
 	  applications DSP processor. Say M if you want to enable this
 	  module.
+
+config QCOM_DCC
+	tristate "Qualcomm Data Capture and Compare (DCC) engine driver"
+	depends on ARCH_QCOM || COMPILE_TEST
+	help
+	  This option enables the driver for the Data Capture and Compare engine. DCC
+	  driver provides interfaces to configure DCC block and read back the captured
+	  data from the DCC's internal SRAM. The module name for this is qcom-dcc.
+
+config QCOM_DCC_DEV
+	tristate "Qualcomm Data Capture and Compare (DCC) engine device instance"
+	depends on QCOM_DCC
+	help
+	  This is the device instance of the QCOM DCC driver.
 
 config APDS9802ALS
 	tristate "Medfield Avago APDS9802 ALS Sensor module"
