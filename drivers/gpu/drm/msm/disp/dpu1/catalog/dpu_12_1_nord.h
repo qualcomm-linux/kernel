@@ -6,7 +6,6 @@
 #ifndef _DPU_12_1_NORD_H
 #define _DPU_12_1_NORD_H
 
-
 static const struct dpu_caps nord_dpu_caps = {
 	.max_mixer_blendstages = 0xb,
 	.has_src_split = true,
@@ -372,13 +371,13 @@ static const struct dpu_dsc_cfg nord_dsc[] = {
 static const struct dpu_wb_cfg nord_wb[] = {
 	{
 		.name = "wb_1", .id = WB_1,
-		.base = 0x64800, .len = 0x2c8,
+		.base = 0x64000, .len = 0x2c8,
 		.features = WB_SDM845_MASK,
 		.format_list = wb2_formats_rgb_yuv,
 		.num_formats = ARRAY_SIZE(wb2_formats_rgb_yuv),
 		.xin_id = 7,
 		.maxlinewidth = 4096,
-		.intr_wb_done = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 3),
+		.intr_wb_done = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 1),
 	}, {
 		.name = "wb_2", .id = WB_2,
 		.base = 0x65000, .len = 0x2c8,
@@ -441,40 +440,40 @@ static const struct dpu_intf_cfg nord_intf[] = {
 		.type = INTF_DP,
 		.controller_id = MSM_DP_CONTROLLER_0,
 		.prog_fetch_lines_worst_case = 24,
-		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 22),
-		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 23),
+		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 16),
+		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 17),
 	}, {
 		.name = "intf_7", .id = INTF_7,
 		.base = 0x3b000, .len = 0x4bc,
 		.type = INTF_DP,
 		.controller_id = MSM_DP_CONTROLLER_0,
 		.prog_fetch_lines_worst_case = 24,
-		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 0),
-		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 1),
+		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 18),
+		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 19),
 	}, {
 		.name = "intf_8", .id = INTF_8,
 		.base = 0x3c000, .len = 0x4bc,
 		.type = INTF_DP,
 		.controller_id = MSM_DP_CONTROLLER_1,
 		.prog_fetch_lines_worst_case = 24,
-		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 2),
-		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 3),
+		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 12),
+		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 13),
 	}, {
 		.name = "intf_9", .id = INTF_9,
 		.base = 0x3d000, .len = 0x4bc,
 		.type = INTF_DP,
 		.controller_id = MSM_DP_CONTROLLER_1,
 		.prog_fetch_lines_worst_case = 24,
-		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 4),
-		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 5),
+		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 5),
+		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 6),
 	}, {
 		.name = "intf_10", .id = INTF_10,
 		.base = 0x3e000, .len = 0x4bc,
 		.type = INTF_DP,
 		.controller_id = MSM_DP_CONTROLLER_1,
 		.prog_fetch_lines_worst_case = 24,
-		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 6),
-		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR2, 7),
+		.intr_underrun = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 2),
+		.intr_vsync = DPU_IRQ_IDX(MDP_SSPP_TOP0_INTR, 3),
 	},
 };
 
