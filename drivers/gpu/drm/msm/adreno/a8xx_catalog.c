@@ -1750,6 +1750,11 @@ static const struct adreno_info a8xx_gpus[] = {
 			{ 388, 1 },
 			{ 357, 2 },
 			{ 284, 3 },
+			{ 325, 4 },
+			{ 249, 5 },
+			{ 225, 6 },
+			{ 202, 7 },
+			{ 193, 8 },
 		),
 	}, {
 		.chip_ids = ADRENO_CHIP_IDS(0x44041400),
