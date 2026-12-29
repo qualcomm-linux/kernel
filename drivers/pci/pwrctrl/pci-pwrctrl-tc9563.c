@@ -121,6 +121,7 @@ struct pci_pwrctrl_tc9563 {
 	struct gpio_desc *reset_gpio;
 	struct i2c_adapter *adapter;
 	struct i2c_client *client;
+	bool powered;
 };
 
 /*
@@ -570,9 +571,14 @@ static int tc9563_pwrctrl_power_off(struct pci_pwrctrl *pwrctrl)
 	struct pci_pwrctrl_tc9563 *tc9563 = container_of(pwrctrl,
 					struct pci_pwrctrl_tc9563, pwrctrl);
 
+	if (!tc9563->powered)
+		return 0;
+
 	gpiod_set_value(tc9563->reset_gpio, 1);
 
 	regulator_bulk_disable(ARRAY_SIZE(tc9563->supplies), tc9563->supplies);
+
+	tc9563->powered = false;
 
 	return 0;
 }
@@ -589,6 +595,8 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 				    tc9563->supplies);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "cannot enable regulators\n");
+
+	tc9563->powered = true;
 
 	gpiod_set_value(tc9563->reset_gpio, 0);
 
@@ -754,12 +762,10 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 
 	ret = devm_pci_pwrctrl_device_set_ready(dev, &tc9563->pwrctrl);
 	if (ret)
-		goto power_off;
+		goto remove_i2c;
 
 	return 0;
 
-power_off:
-	tc9563_pwrctrl_power_off(&tc9563->pwrctrl);
 remove_i2c:
 	i2c_unregister_device(tc9563->client);
 	put_device(&tc9563->adapter->dev);
