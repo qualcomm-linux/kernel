@@ -2580,6 +2580,7 @@ struct wmi_init_cmd {
 #define WMI_RSRC_CFG_FLAGS2_FW_AST_INDICATION_DISABLE	BIT(18)
 #define WMI_RSRC_CFG_FLAGS2_WDS_NULL_FRAME_SUPPORT		BIT(22)
 #define WMI_RSRC_CFG_FLAG1_ACK_RSSI	BIT(18)
+#define WMI_RSRC_CFG_FLAG1_PCIE_GEN_SWITCH_CAPABILITY	BIT(31)
 
 struct ath12k_wmi_resource_config_params {
 	__le32 tlv_header;
