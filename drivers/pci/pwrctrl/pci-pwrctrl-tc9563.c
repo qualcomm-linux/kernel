@@ -524,20 +524,10 @@ static int tc9563_pwrctrl_parse_device_dt(struct pci_pwrctrl_tc9563 *tc9563,
 	struct of_phandle_args args;
 	int ret;
 
-	/* Disable port if the status of the port is disabled. */
-	if (!of_device_is_available(node)) {
-		cfg->disable_port = true;
-		return 0;
-	}
-
-	ret = of_property_read_u32(node, "aspm-l0s-entry-delay-ns", &cfg->l0s_delay);
-	if (ret && ret != -EINVAL)
-		return ret;
-
-	ret = of_property_read_u32(node, "aspm-l1-entry-delay-ns", &cfg->l1_delay);
-	if (ret && ret != -EINVAL)
-		return ret;
-
+	/*
+	 * Parse the endpoint GPIOs even for a disabled port, so that its
+	 * endpoint can be held in reset on the right line.
+	 */
 	ret = of_parse_phandle_with_fixed_args(node, "ep-pwr-en-gpio", 2, 0, &args);
 	if (ret && ret != -ENOENT)
 		return ret;
@@ -553,6 +543,20 @@ static int tc9563_pwrctrl_parse_device_dt(struct pci_pwrctrl_tc9563 *tc9563,
 		cfg->ep_reset_gpio = args.args[0];
 		of_node_put(args.np);
 	}
+
+	/* Disable port if the status of the port is disabled. */
+	if (!of_device_is_available(node)) {
+		cfg->disable_port = true;
+		return 0;
+	}
+
+	ret = of_property_read_u32(node, "aspm-l0s-entry-delay-ns", &cfg->l0s_delay);
+	if (ret && ret != -EINVAL)
+		return ret;
+
+	ret = of_property_read_u32(node, "aspm-l1-entry-delay-ns", &cfg->l1_delay);
+	if (ret && ret != -EINVAL)
+		return ret;
 
 	ret = of_property_read_u32(node, "toshiba,tx-amplitude-microvolt", &cfg->tx_amp);
 	if (ret && ret != -EINVAL)
@@ -624,6 +628,10 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 			dev_err(dev, "Assert EP reset failed\n");
 			goto power_off;
 		}
+
+		/* Keep the endpoint of a disabled port unpowered and in reset */
+		if (cfg->disable_port)
+			continue;
 
 		ret = tc9563_pwrctrl_ep_pwr_en(tc9563, i, true, cfg->ep_pwr_en_gpio);
 		if (ret) {
