@@ -544,14 +544,18 @@ static int tc9563_pwrctrl_parse_device_dt(struct pci_pwrctrl_tc9563 *tc9563,
 	ret = of_parse_phandle_with_fixed_args(node, "ep-pwr-en-gpio", 2, 0, &args);
 	if (ret && ret != -ENOENT)
 		return ret;
-	else if(!ret)
+	if (!ret) {
 		cfg->ep_pwr_en_gpio = args.args[0];
+		of_node_put(args.np);
+	}
 
 	ret = of_parse_phandle_with_fixed_args(node, "ep-reset-gpio", 2, 0, &args);
 	if (ret && ret != -ENOENT)
 		return ret;
-	else if(!ret)
+	if (!ret) {
 		cfg->ep_reset_gpio = args.args[0];
+		of_node_put(args.np);
+	}
 
 	ret = of_property_read_u32(node, "toshiba,tx-amplitude-microvolt", &cfg->tx_amp);
 	if (ret && ret != -EINVAL)
