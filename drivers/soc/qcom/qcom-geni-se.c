@@ -613,10 +613,17 @@ int geni_se_resources_off(struct geni_se *se)
 
 	if (has_acpi_companion(se->dev))
 		return 0;
-
-	ret = pinctrl_pm_select_sleep_state(se->dev);
-	if (ret)
-		return ret;
+	/*
+	 * Select the "sleep" pinctrl state only when the serial engine is
+	 * exclusively owned by this system processor. For shared controller
+	 * configurations, another system processor may still be using the pins,
+	 * and switching them to "sleep" can disrupt ongoing transfers.
+	 */
+	if (!se->multi_owner) {
+		ret = pinctrl_pm_select_sleep_state(se->dev);
+		if (ret)
+			return ret;
+	}
 
 	geni_se_clks_off(se);
 	return 0;
@@ -1452,18 +1459,6 @@ static int geni_load_se_fw(struct geni_se *se, const struct firmware *fw,
 	cfg_idx_arr = (const u8 *)hdr + le16_to_cpu(hdr->cfg_idx_offset);
 	cfg_val_arr = (const u32 *)((const u8 *)hdr + le16_to_cpu(hdr->cfg_val_offset));
 
-	ret = geni_icc_set_bw(se);
-	if (ret)
-		return ret;
-
-	ret = geni_icc_enable(se);
-	if (ret)
-		return ret;
-
-	ret = geni_se_resources_on(se);
-	if (ret)
-		goto out_icc_disable;
-
 	/*
 	 * Disable high-priority interrupts until all currently executing
 	 * low-priority interrupts have been fully handled.
@@ -1513,7 +1508,7 @@ static int geni_load_se_fw(struct geni_se *se, const struct firmware *fw,
 
 	ret = geni_configure_xfer_mode(se, mode);
 	if (ret)
-		goto out_resources_off;
+		return ret;
 
 	geni_enable_interrupts(se);
 
@@ -1540,11 +1535,6 @@ static int geni_load_se_fw(struct geni_se *se, const struct firmware *fw,
 	else
 		geni_setbits32(se->base + SE_FIFO_IF_DISABLE, FIFO_IF_DISABLE);
 
-out_resources_off:
-	geni_se_resources_off(se);
-
-out_icc_disable:
-	geni_icc_disable(se);
 	return ret;
 }
 
@@ -1557,6 +1547,10 @@ out_icc_disable:
  * (FIFO or GSI DMA) based on device tree configuration. Enforces FIFO mode for
  * UART protocol due to lack of GSI DMA support. Requests the firmware and loads
  * it into the SE.
+ *
+ * The caller must keep the SE resources and interconnect paths enabled for the
+ * duration of this call, including holding a runtime PM reference when runtime
+ * PM manages these resources.
  *
  * Return: 0 on success, negative error code on failure.
  */
@@ -1585,10 +1579,11 @@ int geni_load_se_firmware(struct geni_se *se, enum geni_se_protocol_type protoco
 	if (protocol == GENI_SE_UART)
 		mode = GENI_SE_FIFO;
 
-	ret = request_firmware(&fw, fw_name, se->dev);
+	ret = firmware_request_nowarn(&fw, fw_name, se->dev);
 	if (ret) {
 		if (ret == -ENOENT)
-			return -EPROBE_DEFER;
+			return dev_err_probe(se->dev, -EPROBE_DEFER,
+					     "Firmware '%s' is not available\n", fw_name);
 
 		dev_err(se->dev, "Failed to request firmware '%s' for protocol %d: ret: %d\n",
 			fw_name, protocol, ret);
