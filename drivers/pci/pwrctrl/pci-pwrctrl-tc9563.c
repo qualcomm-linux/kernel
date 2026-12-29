@@ -524,9 +524,6 @@ static int tc9563_pwrctrl_parse_device_dt(struct pci_pwrctrl_tc9563 *tc9563,
 	struct of_phandle_args args;
 	int ret;
 
-	cfg->ep_reset_gpio = TC9563_GPIO_NONE;
-	cfg->ep_pwr_en_gpio = TC9563_GPIO_NONE;
-
 	/* Disable port if the status of the port is disabled. */
 	if (!of_device_is_available(node)) {
 		cfg->disable_port = true;
@@ -727,6 +724,12 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 	}
 
 	pci_pwrctrl_init(&tc9563->pwrctrl, dev);
+
+	/* Ports that are not described in DT have no endpoint GPIOs */
+	for (int i = 0; i < TC9563_MAX; i++) {
+		tc9563->cfg[i].ep_reset_gpio = TC9563_GPIO_NONE;
+		tc9563->cfg[i].ep_pwr_en_gpio = TC9563_GPIO_NONE;
+	}
 
 	port = TC9563_USP;
 	ret = tc9563_pwrctrl_parse_device_dt(tc9563, node, port);
