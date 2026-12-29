@@ -741,7 +741,10 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 	 * and so on.
 	 */
 	for_each_child_of_node_scoped(node, child) {
-		port++;
+		/* Only DSP1..DSP3 are described as child nodes */
+		if (++port > TC9563_DSP3)
+			break;
+
 		ret = tc9563_pwrctrl_parse_device_dt(tc9563, child, port);
 		if (ret)
 			break;
