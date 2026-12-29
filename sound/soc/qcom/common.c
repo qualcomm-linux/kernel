@@ -27,28 +27,28 @@ static struct device_node *qcom_snd_get_link_node(struct snd_soc_pcm_runtime *rt
 {
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct snd_soc_card *card = rtd->card;
-	struct device_node *np;
-	struct device_node *cpu_np;
 	struct of_phandle_args args;
 	int ret;
 
 	if (!card->dev || !card->dev->of_node)
 		return NULL;
 
-	for_each_available_child_of_node(card->dev->of_node, np) {
-		cpu_np = of_get_child_by_name(np, "cpu");
+	for_each_available_child_of_node_scoped(card->dev->of_node, np) {
+		struct device_node *cpu_np __free(device_node) =
+			of_get_child_by_name(np, "cpu");
+
 		if (!cpu_np)
 			continue;
 
-		ret = of_parse_phandle_with_args(cpu_np, "sound-dai", "#sound-dai-cells", 0, &args);
-		of_node_put(cpu_np);
+		ret = of_parse_phandle_with_args(cpu_np, "sound-dai", "#sound-dai-cells", 0,
+						 &args);
 		if (ret)
 			continue;
 
 		if (args.np == rtd->dai_link->cpus[0].of_node &&
 		    args.args_count == 1 && args.args[0] == cpu_dai->id) {
 			of_node_put(args.np);
-			return np;
+			return of_node_get(np);
 		}
 
 		of_node_put(args.np);
@@ -99,33 +99,24 @@ static int qcom_snd_parse_dai_tdm_slots(struct snd_soc_pcm_runtime *rtd,
 					struct qcom_snd_tdm_slot_cfg *cpu_cfg,
 					struct qcom_snd_tdm_slot_cfg *codec_cfg)
 {
-	struct device_node *link_np;
-	struct device_node *cpu_np = NULL;
-	struct device_node *codec_np = NULL;
+	struct device_node *link_np __free(device_node) = qcom_snd_get_link_node(rtd);
 	int ret;
 
-	link_np = qcom_snd_get_link_node(rtd);
 	if (!link_np)
 		return -EINVAL;
 
-	cpu_np = of_get_child_by_name(link_np, "cpu");
-	codec_np = of_get_child_by_name(link_np, "codec");
-	if (!cpu_np || !codec_np) {
-		ret = -EINVAL;
-		goto out;
-	}
+	struct device_node *cpu_np __free(device_node) =
+		of_get_child_by_name(link_np, "cpu");
+	struct device_node *codec_np __free(device_node) =
+		of_get_child_by_name(link_np, "codec");
+	if (!cpu_np || !codec_np)
+		return -EINVAL;
 
 	ret = qcom_snd_parse_tdm_slot(cpu_np, cpu_cfg);
 	if (ret)
-		goto out;
+		return ret;
 
-	ret = qcom_snd_parse_tdm_slot(codec_np, codec_cfg);
-out:
-	of_node_put(codec_np);
-	of_node_put(cpu_np);
-	of_node_put(link_np);
-
-	return ret;
+	return qcom_snd_parse_tdm_slot(codec_np, codec_cfg);
 }
 
 int qcom_snd_get_dai_tdm_slots(struct snd_soc_pcm_runtime *rtd,
@@ -365,13 +356,11 @@ static struct snd_soc_jack_pin qcom_headset_jack_pins[] = {
 	},
 };
 
-int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
-			    struct snd_soc_jack *jack, bool *jack_setup)
+static int qcom_snd_headset_jack_init(struct snd_soc_card *card,
+				      struct snd_soc_jack *jack,
+				      bool *jack_setup)
 {
-	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
-	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
-	struct snd_soc_card *card = rtd->card;
-	int rval, i;
+	int rval;
 
 	if (!*jack_setup) {
 		rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
@@ -395,6 +384,55 @@ int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
 		*jack_setup = true;
 	}
 
+	return 0;
+}
+
+int qcom_snd_headset_jack_setup(struct snd_soc_pcm_runtime *rtd,
+				struct snd_soc_jack *jack, bool *jack_setup)
+{
+	struct snd_soc_dai *codec_dai;
+	struct snd_soc_card *card = rtd->card;
+	int rval, i;
+
+	rval = qcom_snd_headset_jack_init(card, jack, jack_setup);
+	if (rval)
+		return rval;
+
+	for_each_rtd_codec_dais(rtd, i, codec_dai) {
+		rval = snd_soc_component_set_jack(codec_dai->component, jack, NULL);
+		if (rval != 0 && rval != -ENOTSUPP) {
+			dev_warn(card->dev, "Failed to set jack: %d\n", rval);
+			qcom_snd_headset_jack_cleanup(rtd);
+			return rval;
+		}
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_snd_headset_jack_setup);
+
+void qcom_snd_headset_jack_cleanup(struct snd_soc_pcm_runtime *rtd)
+{
+	struct snd_soc_dai *codec_dai;
+	int i;
+
+	for_each_rtd_codec_dais(rtd, i, codec_dai)
+		snd_soc_component_set_jack(codec_dai->component, NULL, NULL);
+}
+EXPORT_SYMBOL_GPL(qcom_snd_headset_jack_cleanup);
+
+int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
+			    struct snd_soc_jack *jack, bool *jack_setup)
+{
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+	struct snd_soc_card *card = rtd->card;
+	int rval, i;
+
+	rval = qcom_snd_headset_jack_init(card, jack, jack_setup);
+	if (rval)
+		return rval;
+
 	switch (cpu_dai->id) {
 	case TX_CODEC_DMA_TX_0:
 	case TX_CODEC_DMA_TX_1:
@@ -414,8 +452,6 @@ int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
 	default:
 		break;
 	}
-
-
 	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_snd_wcd_jack_setup);
