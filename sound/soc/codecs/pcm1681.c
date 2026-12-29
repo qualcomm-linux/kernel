@@ -38,32 +38,17 @@
 #define PCM1681_DAC_CONTROL	0x08	/* DAC operation control */
 #define PCM1681_FMT_CONTROL	0x09	/* Audio interface data format */
 #define PCM1681_DEEMPH_CONTROL	0x0a	/* De-emphasis control */
-#define PCM1681_SRST			0x80	/* Soft reset, self clearing */
 #define PCM1681_ZERO_DETECT_STATUS	0x0e	/* Zero detect status reg */
 
 /*
  * The DAC requires 65536 system clock cycles after the clock is supplied to
- * complete its internal reset sequence before it is ready to be used, and a
- * soft reset takes 1024 of them.
- */
-#define PCM1681_SCK_SETTLE_CYCLES	65536
-#define PCM1681_SRST_CYCLES		1024
-
-/*
- * Worst case rate assumed when converting a cycle count into a delay and the
- * sck rate cannot be read, which is 128fs at the lowest rate in
- * PCM1681_PCM_RATES. Waiting too long only costs time at probe, not waiting
- * long enough leaves the control port unresponsive.
- */
-#define PCM1681_SCK_MIN_RATE		(8000 * 128)
-
-/*
- * Slack on top of the reset time, for a clock that starts a little later than
- * it is enabled. Kept short because a device that is not there costs this on
- * every attempt to reach it.
+ * complete its internal reset sequence before it is ready to be used, which is
+ * 64ms at the slowest system clock the device supports. The timeout covers
+ * that, the poll interval is short enough to not add much to the far shorter
+ * reset of a typical clock.
  */
 #define PCM1681_READY_POLL_US		1000
-#define PCM1681_READY_TIMEOUT_US	(50 * USEC_PER_MSEC)
+#define PCM1681_READY_TIMEOUT_US	(100 * USEC_PER_MSEC)
 
 static const struct reg_default pcm1681_reg_defaults[] = {
 	{ 0x01,	0xff },
@@ -110,67 +95,25 @@ struct pcm1681_private {
 	/* Current rate for deemphasis control */
 	unsigned int rate;
 	struct clk *sck;
-	/* The control port answers and the cache describes the device */
+	/* The control port answers and the cache has been replayed onto it */
 	bool ready;
 };
 
-/* Delay covering @cycles system clock cycles */
-static void pcm1681_sck_delay(struct pcm1681_private *priv, unsigned int cycles)
-{
-	unsigned long rate = clk_get_rate(priv->sck);
-
-	/*
-	 * sck is optional, so there may be no clock to wait on, and its rate
-	 * is not always discoverable. Assume the slowest supported clock when
-	 * the rate cannot be read, the resulting delays are still short.
-	 */
-	if (!rate)
-		rate = PCM1681_SCK_MIN_RATE;
-
-	fsleep(DIV_ROUND_UP_ULL(cycles * (u64)USEC_PER_SEC, rate));
-}
-
 /*
- * Return the DAC to its reset defaults, which is the state the register cache
- * describes. The cache is otherwise only as accurate as the assumption that
- * nothing else has touched the device.
- */
-static int pcm1681_soft_reset(struct pcm1681_private *priv)
-{
-	int ret;
-
-	/*
-	 * SRST is cleared by the reset it triggers, so it must not end up in
-	 * the cache, where it would be replayed on every resume.
-	 */
-	regcache_cache_bypass(priv->regmap, true);
-	ret = regmap_write(priv->regmap, PCM1681_DEEMPH_CONTROL, PCM1681_SRST);
-	regcache_cache_bypass(priv->regmap, false);
-	if (ret)
-		return ret;
-
-	pcm1681_sck_delay(priv, PCM1681_SRST_CYCLES);
-
-	return 0;
-}
-
-/*
- * The DAC needs 65536 sck cycles after the clock appears to clock through its
- * internal reset, and its control port does not answer before that has
- * completed. Which means the driver cannot establish contact with the device
- * at a time of its own choosing: sck is an output of the host interface the
- * DAC is attached to, and there are host controllers that only drive it while
- * that interface is active, so the clock can be enabled as far as the clock
- * API is concerned and still not be running.
+ * The DAC clocks through an internal reset over the 65536 system clock cycles
+ * that follow sck appearing, and its control port does not answer until that
+ * reset has completed. The device has no way of reporting that it is done, so
+ * the control port acknowledging its address is the only indication there is.
  *
- * So treat the reset as something to be waited out at the first access that
- * has to reach the device, rather than once at probe, and keep the regmap in
- * cache only mode until it has been. Writes that fail are worse than writes
- * that are deferred: regmap drops the cache entry behind a failed write, which
- * costs the state the cache was keeping for the device.
+ * Nor can the driver pick the moment at which the device has to be reachable:
+ * sck is an output of the host interface the DAC is attached to, and there are
+ * hosts that only drive it while that interface is running, so the clock can
+ * be enabled as far as the clock API is concerned and still not be running.
+ * Keep the regmap in cache only mode until the control port has answered, and
+ * wait for it from prepare, the first point at which the host interface is
+ * known to be set up.
  */
-static int pcm1681_ensure_ready(struct pcm1681_private *priv, struct device *dev,
-				bool wait)
+static int pcm1681_ensure_ready(struct pcm1681_private *priv, struct device *dev)
 {
 	unsigned int val;
 	int err = 0, ret;
@@ -180,32 +123,24 @@ static int pcm1681_ensure_ready(struct pcm1681_private *priv, struct device *dev
 
 	regcache_cache_only(priv->regmap, false);
 
-	/* The status register is volatile, so a read of it reaches the device */
-	if (wait) {
-		pcm1681_sck_delay(priv, PCM1681_SCK_SETTLE_CYCLES);
-
-		ret = read_poll_timeout(regmap_read, err, !err,
-					PCM1681_READY_POLL_US,
-					PCM1681_READY_TIMEOUT_US, false,
-					priv->regmap, PCM1681_ZERO_DETECT_STATUS,
-					&val);
-		if (ret && err)
+	/*
+	 * The status register is volatile, so the read is not served from the
+	 * cache and fails for as long as the device does not answer.
+	 */
+	ret = read_poll_timeout(regmap_read, err, !err, PCM1681_READY_POLL_US,
+				PCM1681_READY_TIMEOUT_US, false, priv->regmap,
+				PCM1681_ZERO_DETECT_STATUS, &val);
+	if (ret) {
+		if (err)
 			ret = err;
-	} else {
-		ret = regmap_read(priv->regmap, PCM1681_ZERO_DETECT_STATUS, &val);
-	}
-	if (ret) {
-		dev_dbg(dev, "Control port does not answer yet (%d)\n", ret);
 		goto err_cache_only;
 	}
 
-	/* Put the device in the state the cache describes, then replay it */
-	ret = pcm1681_soft_reset(priv);
-	if (ret) {
-		dev_err(dev, "Failed to reset the DAC: %d\n", ret);
-		goto err_cache_only;
-	}
-
+	/*
+	 * The reset the device has just come out of left its registers at
+	 * their defaults, so only the values that differ from them have to be
+	 * replayed, which is what marking the cache dirty asks for.
+	 */
 	regcache_mark_dirty(priv->regmap);
 	ret = regcache_sync(priv->regmap);
 	if (ret) {
@@ -305,6 +240,26 @@ static int pcm1681_mute(struct snd_soc_dai *dai, int mute, int direction)
 	return regmap_write(priv->regmap, PCM1681_SOFT_MUTE, val);
 }
 
+static int pcm1681_prepare(struct snd_pcm_substream *substream,
+			   struct snd_soc_dai *dai)
+{
+	struct snd_soc_component *component = dai->component;
+	struct pcm1681_private *priv = snd_soc_component_get_drvdata(component);
+	int ret;
+
+	/*
+	 * Codec DAIs are prepared after the host ones, so a host interface
+	 * that only drives sck while it is running is running by now, and the
+	 * device is at most one reset away from answering.
+	 */
+	ret = pcm1681_ensure_ready(priv, component->dev);
+	if (ret)
+		dev_err(component->dev,
+			"Control port not responding, check sck and the supplies\n");
+
+	return ret;
+}
+
 static int pcm1681_hw_params(struct snd_pcm_substream *substream,
 			     struct snd_pcm_hw_params *params,
 			     struct snd_soc_dai *dai)
@@ -312,13 +267,6 @@ static int pcm1681_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_component *component = dai->component;
 	struct pcm1681_private *priv = snd_soc_component_get_drvdata(component);
 	int val = 0, ret;
-
-	ret = pcm1681_ensure_ready(priv, component->dev, true);
-	if (ret) {
-		dev_err(component->dev,
-			"Control port not responding, check sck and the supplies\n");
-		return ret;
-	}
 
 	priv->rate = params_rate(params);
 
@@ -365,6 +313,7 @@ static const u64 pcm1681_selectable_formats =
 static const struct snd_soc_dai_ops pcm1681_dai_ops = {
 	.set_fmt	= pcm1681_set_dai_fmt,
 	.hw_params	= pcm1681_hw_params,
+	.prepare	= pcm1681_prepare,
 	.mute_stream	= pcm1681_mute,
 	.auto_selectable_formats	= &pcm1681_selectable_formats,
 	.num_auto_selectable_formats	= 1,
@@ -504,13 +453,6 @@ static int pcm1681_i2c_probe(struct i2c_client *client)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to enable sck\n");
 
-	/*
-	 * Take the first chance to set the DAC up. Not being able to is not
-	 * fatal, it only means sck is not running yet and the first stream has
-	 * to wait out the reset instead.
-	 */
-	pcm1681_ensure_ready(priv, dev, true);
-
 	/* The clock is on, so hand the now-active device over to runtime PM */
 	pm_runtime_set_autosuspend_delay(dev, 100);
 	pm_runtime_use_autosuspend(dev);
@@ -580,12 +522,11 @@ static int pcm1681_runtime_resume(struct device *dev)
 	}
 
 	/*
-	 * Gating sck does not put the DAC back into reset, so if sck is running
-	 * the control port answers right away and the cache can be replayed
-	 * here. If it is not, hw_params is left to wait out the reset, resuming
-	 * is not a reason to fail and not a reason to stall either.
+	 * The cache is replayed from prepare rather than here, because the
+	 * device is not necessarily reachable yet and resuming is neither a
+	 * reason to fail nor a reason to stall for a clock that may never
+	 * start. Nothing needs the device to be reachable until a stream runs.
 	 */
-	pcm1681_ensure_ready(priv, dev, false);
 
 	return 0;
 }
