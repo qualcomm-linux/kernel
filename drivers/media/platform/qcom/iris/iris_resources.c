@@ -6,7 +6,6 @@
 #include <linux/clk.h>
 #include <linux/devfreq.h>
 #include <linux/interconnect.h>
-#include <linux/of_device.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
@@ -140,37 +139,4 @@ int iris_disable_unprepare_clock(struct iris_core *core, enum platform_clk_type 
 	clk_disable_unprepare(clock);
 
 	return 0;
-}
-
-struct device *iris_create_cb_dev(struct iris_core *core, const char *name, const u32 *f_id)
-{
-	struct platform_device *pdev;
-	int ret;
-
-	pdev = platform_device_alloc(name, 0);
-	if (!pdev)
-		return ERR_PTR(-ENOMEM);
-
-	pdev->dev.parent = core->dev;
-
-	ret = platform_device_add(pdev);
-	if (ret) {
-		platform_device_put(pdev);
-		return ERR_PTR(ret);
-	}
-
-	ret = of_dma_configure_id(&pdev->dev, core->dev->of_node, true, f_id);
-	if (ret)
-		goto error_unregister;
-
-	ret = dma_set_mask_and_coherent(&pdev->dev, core->iris_platform_data->dma_mask);
-	if (ret)
-		goto error_unregister;
-
-	return &pdev->dev;
-
-error_unregister:
-	platform_device_unregister(to_platform_device(&pdev->dev));
-
-	return ERR_PTR(ret);
 }
