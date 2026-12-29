@@ -23,6 +23,9 @@
  * for constructing the appropriate planes/crtcs/encoders/connectors.
  */
 struct msm_kms_funcs {
+	/* Optional component discovery before binding, replacing the DT graph walk. */
+	int (*add_components)(struct msm_kms *kms,
+			      struct component_match **matchptr);
 	/* hw initialization: */
 	int (*hw_init)(struct msm_kms *kms);
 	/* irq handling: */
@@ -67,6 +70,15 @@ struct msm_kms_funcs {
 	 * Verify if the commit requires a full modeset on one of CRTCs.
 	 */
 	int (*check_mode_changed)(struct msm_kms *kms, struct drm_atomic_commit *state);
+
+	/**
+	 * @atomic_commit_setup:
+	 *
+	 * Track dependencies on resources shared between CRTCs.  Called before
+	 * the state is swapped, with the locks held and the CRTC commits
+	 * allocated.  Optional.
+	 */
+	int (*atomic_commit_setup)(struct msm_kms *kms, struct drm_atomic_commit *state);
 
 	/**
 	 * Prepare for atomic commit.  This is called after any previous
