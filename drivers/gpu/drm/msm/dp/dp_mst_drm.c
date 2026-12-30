@@ -662,17 +662,21 @@ static bool msm_dp_mst_aux_in_use(struct msm_dp_mst *mst,
 
 static int msm_dp_mst_dsc_update(struct drm_dp_aux *aux, u8 flag, bool enable)
 {
-	u8 value;
+	u8 old, value;
 	int ret;
 
-	ret = drm_dp_dpcd_read_byte(aux, DP_DSC_ENABLE, &value);
+	ret = drm_dp_dpcd_read_byte(aux, DP_DSC_ENABLE, &old);
 	if (ret)
 		return ret;
 
+	value = old;
 	if (enable)
 		value |= flag;
 	else
 		value &= ~flag;
+
+	if (value == old)
+		return 0;
 
 	return drm_dp_dpcd_write_byte(aux, DP_DSC_ENABLE, value);
 }
@@ -716,7 +720,8 @@ static int msm_dp_mst_set_decompression(struct msm_dp_mst *mst,
 		enc->dsc_enabled = true;
 	} else {
 		enc->dsc_enabled = false;
-		if (!msm_dp_mst_aux_in_use(mst, aux, false))
+		/* Keep physical branch decompression on until link teardown. */
+		if (aux != mst->dp_aux && !msm_dp_mst_aux_in_use(mst, aux, false))
 			ret = msm_dp_mst_dsc_update(aux, DP_DECOMPRESSION_EN, false);
 		if (passthrough && !msm_dp_mst_aux_in_use(mst, passthrough, true)) {
 			int passthrough_ret;
@@ -958,6 +963,7 @@ void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 	struct drm_connector *connector = drm_atomic_get_old_connector_for_encoder(state, encoder);
 	struct msm_dp_mst_connector *mst_conn = to_dp_mst_connector(connector);
 	struct msm_dp_mst *mst = mst_conn->dp_mst;
+	struct msm_dp *dp_display = mst->msm_dp;
 	struct msm_dp_panel *panel = msm_dp_mst_panel_from_encoder(mst, encoder);
 	struct msm_dp_mst_encoder *mst_enc = &mst->mst_encoders[panel->stream_id];
 
@@ -965,6 +971,26 @@ void msm_dp_mst_stream_post_disable(struct drm_encoder *encoder,
 
 	msm_dp_display_atomic_post_disable_helper(mst->msm_dp, panel);
 	msm_dp_mst_set_decompression(mst, mst_enc, false);
+
+	/*
+	 * msm_dp_mst_set_decompression() deliberately leaves the physical
+	 * branch's own DP_DECOMPRESSION_EN set across stream teardown so a
+	 * sibling stream sharing that branch AUX doesn't see it toggled off
+	 * and back on. But once this was the last active stream, no sibling
+	 * is coming to turn it off later: msm_dp_mst_clear_dsc_state() only
+	 * runs on full unplug, not on an ordinary DPMS-off/suspend that
+	 * leaves the hub connected. Clear it here instead of leaking it on
+	 * until the next hot-unplug.
+	 */
+	if (!dp_display->active_stream_mask && mst_enc->dsc_aux == mst->dp_aux &&
+	    msm_dp_aux_is_link_connected(mst->dp_aux)) {
+		int ret = msm_dp_mst_dsc_update(mst->dp_aux, DP_DECOMPRESSION_EN, false);
+
+		if (ret)
+			drm_warn(dp_display->drm_dev,
+				 "failed to clear physical branch decompression: %d\n", ret);
+	}
+
 	/*
 	 * The port's dsc_aux/passthrough_aux can be freed on hot-unplug; drop
 	 * these cached pointers now so a later clear-all pass can't dereference
@@ -1219,11 +1245,21 @@ int msm_dp_mst_resume(struct msm_dp *dp_display)
 	return drm_dp_mst_topology_mgr_resume(&mst->mst_mgr, true);
 }
 
+static void msm_dp_mst_clear_dsc_state(struct msm_dp_mst *mst)
+{
+	guard(mutex)(&mst->mst_lock);
+
+	msm_dp_mst_clear_dsc_state_locked(mst);
+}
+
 int msm_dp_mst_display_set_mgr_state(struct msm_dp *dp_display, bool state)
 {
 	struct msm_dp_mst *mst = dp_display->msm_dp_mst;
 	int rc;
 	bool mst_fec;
+
+	if (!state)
+		msm_dp_mst_clear_dsc_state(mst);
 
 	mst_fec = state && drm_dp_sink_supports_fec(mst->panel->fec_capability) &&
 		dp_display->dsc_caps.num_encoders &&
