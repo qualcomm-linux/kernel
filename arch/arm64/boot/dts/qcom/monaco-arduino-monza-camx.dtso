@@ -13,3 +13,11 @@
 
 #include "monaco-arduino-monza-camera.dtsi"
 #include "monaco-arduino-monza-camera-sensor.dtsi"
+
+&camss {
+    status = "disabled";
+};
+
+&cci0 {
+    status = "disabled";
+};
