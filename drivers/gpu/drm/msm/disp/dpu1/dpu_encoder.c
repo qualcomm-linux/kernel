@@ -308,9 +308,24 @@ bool dpu_encoder_is_widebus_enabled(const struct drm_encoder *drm_enc)
 	disp_info = &dpu_enc->disp_info;
 	index = disp_info->h_tile_instance[0];
 
-	if (disp_info->intf_type == INTF_DP)
-		return msm_dp_wide_bus_available(priv->kms->dp[index]);
-	else if (disp_info->intf_type == INTF_DSI)
+	if (disp_info->intf_type == INTF_DP) {
+		if (!msm_dp_wide_bus_available(priv->kms->dp[index]))
+			return false;
+
+		/*
+		 * msm_dp_wide_bus_available() only knows the non-MST sink's
+		 * format. For MST, each dpu_enc is one stream with its own
+		 * connector/mode, so re-check YUV420-ness here the same way
+		 * dpu_encoder_derive_needs_periph_flush() does, instead of
+		 * trusting the shared, stream-agnostic MST answer.
+		 */
+		if (dpu_enc->connector && drm_enc->crtc &&
+		    drm_mode_is_420_only(&dpu_enc->connector->display_info,
+					  &drm_enc->crtc->state->adjusted_mode))
+			return false;
+
+		return true;
+	} else if (disp_info->intf_type == INTF_DSI)
 		return msm_dsi_wide_bus_enabled(priv->kms->dsi[index]);
 
 	return false;
@@ -2188,6 +2203,17 @@ bool dpu_encoder_is_valid_for_commit(struct drm_encoder *drm_enc)
 		}
 	}
 
+	/*
+	 * dpu_encoder_mst_atomic_enable() skips dpu_encoder_virt_atomic_enable()
+	 * (and so never arms resource control / IRQs) when msm_dp_mst_stream_enable()
+	 * fails. Without this check, prepare_for_kickoff() would still call
+	 * dpu_encoder_resource_control(KICKOFF) unconditionally on every commit and
+	 * leak a pm_runtime ref and IRQ registration for an encoder that was never
+	 * enabled.
+	 */
+	if (drm_enc->encoder_type == DRM_MODE_ENCODER_DPMST && !dpu_enc->enabled)
+		return false;
+
 	return true;
 }
 
@@ -2809,15 +2835,20 @@ static const struct drm_encoder_helper_funcs dpu_encoder_helper_funcs = {
 static void dpu_encoder_mst_atomic_enable(struct drm_encoder *enc,
 				      struct drm_atomic_commit *state)
 {
-	msm_dp_mst_stream_enable(enc, state);
+	if (msm_dp_mst_stream_enable(enc, state))
+		return;
+
 	dpu_encoder_virt_atomic_enable(enc, state);
 }
 
 static void dpu_encoder_mst_atomic_disable(struct drm_encoder *enc,
 				       struct drm_atomic_commit *state)
 {
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(enc);
+
 	msm_dp_mst_stream_disable(enc, state);
-	dpu_encoder_virt_atomic_disable(enc, state);
+	if (dpu_enc->enabled)
+		dpu_encoder_virt_atomic_disable(enc, state);
 	msm_dp_mst_stream_post_disable(enc, state);
 }
 
