@@ -191,7 +191,6 @@ int qcom_snd_sdw_hw_params(struct snd_pcm_substream *substream,
 	*psruntime = qcom_snd_sdw_get_stream(substream);
 
 	return 0;
-
 }
 EXPORT_SYMBOL_GPL(qcom_snd_sdw_hw_params);
 
