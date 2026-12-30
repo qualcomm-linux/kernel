@@ -1210,6 +1210,8 @@ static struct drm_crtc_state *dpu_crtc_duplicate_state(struct drm_crtc *crtc)
 	/* duplicate base helper */
 	__drm_atomic_helper_crtc_duplicate_state(crtc, &cstate->base);
 
+	cstate->sspp_donor_mask = 0;
+
 	return &cstate->base;
 }
 
