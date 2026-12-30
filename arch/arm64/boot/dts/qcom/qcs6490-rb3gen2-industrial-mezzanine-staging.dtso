@@ -33,7 +33,6 @@
 	pcie@0,0 {
 		pcie@3,0 {
 			qps615: pci@0,0 {
-				compatible = "pci1179,0220";
 				interrupts-extended = <&tlmm 141 IRQ_TYPE_EDGE_FALLING>;
 				interrupt-names = "wol_irq";
 				pinctrl-names = "default";
@@ -47,7 +46,6 @@
 			};
 
 			pci@0,1 {
-				compatible = "pci1179,0220";
 				interrupts-extended = <&tlmm 101 IRQ_TYPE_EDGE_FALLING>;
 				interrupt-names = "wol_irq";
 				pinctrl-names = "default";
