@@ -47,6 +47,8 @@ static void iris_add_session(struct iris_inst *inst)
 	u32 count = 0;
 
 	mutex_lock(&core->lock);
+	if (core->removing)
+		goto unlock;
 
 	list_for_each_entry(iter, &core->instances, list)
 		count++;
@@ -54,6 +56,7 @@ static void iris_add_session(struct iris_inst *inst)
 	if (count < core->iris_platform_data->max_session_count)
 		list_add_tail(&inst->list, &core->instances);
 
+unlock:
 	mutex_unlock(&core->lock);
 }
 
@@ -144,18 +147,28 @@ int iris_open(struct file *filp)
 	else
 		return -EINVAL;
 
+	down_read(&core->pm_ref_rwsem);
+	if (core->removing) {
+		up_read(&core->pm_ref_rwsem);
+		return -ENODEV;
+	}
+
 	ret = pm_runtime_resume_and_get(core->dev);
-	if (ret < 0)
+	if (ret < 0) {
+		up_read(&core->pm_ref_rwsem);
 		return ret;
+	}
 
 	ret = iris_core_init(core);
 	if (ret) {
 		dev_err(core->dev, "core init failed\n");
 		pm_runtime_put_sync(core->dev);
+		up_read(&core->pm_ref_rwsem);
 		return ret;
 	}
 
 	pm_runtime_put_sync(core->dev);
+	up_read(&core->pm_ref_rwsem);
 
 	inst = core->hfi_sys_ops->sys_get_instance();
 	if (!inst)
@@ -287,6 +300,11 @@ static void iris_check_num_queued_internal_buffers(struct iris_inst *inst, u32 p
 int iris_close(struct file *filp)
 {
 	struct iris_inst *inst = iris_get_inst(filp);
+	struct iris_core *core = inst->core;
+
+	mutex_lock(&core->lock);
+	inst->closing = true;
+	mutex_unlock(&core->lock);
 
 	v4l2_ctrl_handler_free(&inst->ctrl_handler);
 	v4l2_m2m_ctx_release(inst->m2m_ctx);
