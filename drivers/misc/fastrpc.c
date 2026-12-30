@@ -5,6 +5,7 @@
 #include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-map-ops.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma-resv.h>
 #include <linux/idr.h>
@@ -35,6 +36,21 @@
 #define CDSP_DOMAIN_ID (3)
 #define GDSP_DOMAIN_ID (4)
 #define FASTRPC_MAX_SESSIONS	14
+/*
+ * SID pooling (CDSP only). The CBs are ordered by their "reg" value: the
+ * first FASTRPC_RESERVED_CBS keep one process per CB, for the root and signed
+ * PDs (any of them may take any of these CBs), and the rest are pooled and
+ * shared by unsigned PDs.
+ */
+#define FASTRPC_RESERVED_CBS	3
+/* Pooling stays off if fewer CBs than this would be left for the pool */
+#define FASTRPC_MIN_POOL_CBS	2
+/*
+ * DSP attribute that is present only on firmware which has the security
+ * change needed for SID pooling.
+ */
+#define ROOTPD_RPC_HEAP_SUPPORT	131
+
 #define FASTRPC_MAX_VMIDS	16
 #define FASTRPC_ALIGN		128
 #define FASTRPC_MAX_FDLIST	16
@@ -300,12 +316,21 @@ struct fastrpc_invoke_ctx {
 	struct fastrpc_channel_ctx *cctx;
 };
 
+/* What a session (CB) is used for */
+enum fastrpc_cb_role {
+	FASTRPC_CB_DEDICATED,	/* one process per CB, first free CB */
+	FASTRPC_CB_POOLED,	/* pooled CB, serves any request of the pooled session */
+};
+
 struct fastrpc_session_ctx {
+	/* NULL for the pooled session, which has no CB of its own */
 	struct device *dev;
 	int sid;
+	/* The CB is taken by a file (not used by the pooled CBs) */
 	bool used;
 	bool valid;
 	bool coherent;
+	enum fastrpc_cb_role role;
 };
 
 struct fastrpc_soc_data {
@@ -363,6 +388,15 @@ struct fastrpc_channel_ctx {
 	struct workqueue_struct *cap_wq;
 	struct work_struct cap_query_work;
 	char domain[8];
+	/* Allocates the client_id that identifies a file's PD to the DSP */
+	struct ida client_ida;
+	/*
+	 * Set once by the capability worker, before the device nodes are
+	 * registered, so no file exists yet when it changes.
+	 */
+	bool sid_pooling_active;
+	/* The pooled session that unsigned PDs share; it has no device of its own */
+	struct fastrpc_session_ctx pool_sess;
 };
 
 struct fastrpc_device {
@@ -381,9 +415,14 @@ struct fastrpc_user {
 	struct fastrpc_session_ctx *sctx;
 	struct fastrpc_buf *init_mem;
 
+	/* Identifies this file's PD to the DSP; 0 until attach or create */
 	int client_id;
 	int pd;
 	bool is_secure_dev;
+	/* Set at create from the unsigned attribute; it selects the session */
+	bool is_unsigned_pd;
+	/* the session was bound before attach or create, and is kept when they fail */
+	bool sess_adopted;
 	/* Flags poll mode state */
 	bool poll_mode;
 	/* Lock for lists */
@@ -412,6 +451,86 @@ static inline u64 fastrpc_sid_offset(struct fastrpc_channel_ctx *cctx,
 	return (u64)sctx->sid << cctx->soc_data->sid_pos;
 }
 
+/*
+ * A file has no session until it attaches or creates a PD, or until an
+ * allocation through the device fd binds one.
+ */
+static int fastrpc_session_required(struct fastrpc_user *fl)
+{
+	return READ_ONCE(fl->sctx) ? 0 : -EINVAL;
+}
+
+/*
+ * fl->sctx is written under cctx->lock, when the file binds or drops its
+ * session, and read here without it, so each helper reads it once.
+ */
+
+/* Device to name in messages about @fl, which may have no session or a pooled one */
+static struct device *fastrpc_fl_dev(struct fastrpc_user *fl)
+{
+	struct fastrpc_session_ctx *sctx = READ_ONCE(fl->sctx);
+	struct rpmsg_device *rpdev;
+
+	if (sctx && sctx->dev)
+		return sctx->dev;
+
+	rpdev = READ_ONCE(fl->cctx->rpdev);
+
+	return rpdev ? &rpdev->dev : NULL;
+}
+
+/* True if @fl is on the pooled session */
+static bool fastrpc_fl_pooled(struct fastrpc_user *fl)
+{
+	struct fastrpc_session_ctx *sctx = READ_ONCE(fl->sctx);
+
+	return sctx == &fl->cctx->pool_sess;
+}
+
+/* True if buffers of @fl are mapped through an SMMU CB that has a SID */
+static bool fastrpc_fl_has_sid(struct fastrpc_user *fl)
+{
+	struct fastrpc_session_ctx *sctx = READ_ONCE(fl->sctx);
+
+	return sctx && (sctx == &fl->cctx->pool_sess || sctx->sid);
+}
+
+/*
+ * Walk the CBs that may serve a request of @fl. @pos is the cursor and starts
+ * at 0.
+ *
+ * A file with a CB of its own has exactly one candidate. A file on the pooled
+ * session gets every pooled CB, starting from the first one of the pool, in
+ * index order, whatever the size of the request.
+ *
+ * Returns NULL when there is no further candidate.
+ */
+static struct fastrpc_session_ctx *fastrpc_fl_next_cb(struct fastrpc_user *fl,
+						      unsigned int *pos)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_session_ctx *sctx = READ_ONCE(fl->sctx);
+	unsigned int i;
+
+	if (!sctx)
+		return NULL;
+
+	if (sctx != &cctx->pool_sess)
+		return (*pos)++ ? NULL : sctx;
+
+	for (i = *pos; i < cctx->sesscount; i++) {
+		struct fastrpc_session_ctx *sess = &cctx->session[i];
+
+		if (sess->role == FASTRPC_CB_POOLED && sess->valid) {
+			*pos = i + 1;
+			return sess;
+		}
+	}
+	*pos = cctx->sesscount;
+
+	return NULL;
+}
+
 static void fastrpc_free_map(struct kref *ref)
 {
 	struct fastrpc_map *map;
@@ -430,7 +549,7 @@ static void fastrpc_free_map(struct kref *ref)
 			err = qcom_scm_assign_mem(map->dma_addr, map->len,
 				&src_perms, &perm, 1);
 			if (err) {
-				dev_err(map->fl->sctx->dev,
+				dev_err(fastrpc_fl_dev(map->fl),
 					"Failed to assign memory dma_addr %pad size 0x%llx err %d\n",
 					&map->dma_addr, map->len, err);
 				return;
@@ -543,22 +662,34 @@ static int __fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
 	return 0;
 }
 
-static int fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
-			     u64 size, struct fastrpc_buf **obuf)
+/*
+ * Allocate a buffer that the DSP reaches through an SMMU CB. The CB comes from
+ * the file's session: its own CB, or the pooled CBs, tried one by one from the
+ * first pooled CB until one can place the request. If none can, the request
+ * fails with -ENOSPC.
+ */
+static int fastrpc_buf_alloc(struct fastrpc_user *fl, u64 size,
+			     struct fastrpc_buf **obuf)
 {
-	int ret;
-	struct fastrpc_buf *buf;
+	struct fastrpc_session_ctx *sess;
+	unsigned int pos = 0;
+	int ret = -EINVAL;
 
-	ret = __fastrpc_buf_alloc(fl, dev, size, obuf);
-	if (ret)
-		return ret;
+	while ((sess = fastrpc_fl_next_cb(fl, &pos))) {
+		ret = __fastrpc_buf_alloc(fl, sess->dev, size, obuf);
+		if (ret)
+			continue;
 
-	buf = *obuf;
+		if (sess->sid)
+			(*obuf)->dma_addr += fastrpc_sid_offset(fl->cctx, sess);
 
-	if (fl->sctx && fl->sctx->sid)
-		buf->dma_addr += fastrpc_sid_offset(fl->cctx, fl->sctx);
+		return 0;
+	}
 
-	return 0;
+	if (ret == -ENOMEM && fastrpc_fl_pooled(fl))
+		ret = -ENOSPC;
+
+	return ret;
 }
 
 static int fastrpc_remote_heap_alloc(struct fastrpc_user *fl, struct device *dev,
@@ -576,6 +707,7 @@ static void fastrpc_channel_ctx_free(struct kref *ref)
 	cctx = container_of(ref, struct fastrpc_channel_ctx, refcount);
 
 	idr_destroy(&cctx->ctx_idr);
+	ida_destroy(&cctx->client_ida);
 	kfree(cctx);
 }
 
@@ -910,19 +1042,15 @@ static const struct dma_buf_ops fastrpc_dma_buf_ops = {
 	.release = fastrpc_release,
 };
 
-static dma_addr_t fastrpc_compute_dma_addr(struct fastrpc_user *fl, dma_addr_t sg_dma_addr)
-{
-	return sg_dma_addr + fastrpc_sid_offset(fl->cctx, fl->sctx);
-}
-
 static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 			      u64 len, u32 attr, struct fastrpc_map **ppmap, int mflags)
 {
-	struct fastrpc_session_ctx *sess = fl->sctx;
+	struct fastrpc_session_ctx *sess;
 	struct fastrpc_map *map = NULL;
-	struct sg_table *table;
+	struct sg_table *table = NULL;
 	struct scatterlist *sgl = NULL;
-	int err = 0, sgl_index = 0;
+	unsigned int pos = 0;
+	int err = -EINVAL, sgl_index = 0;
 
 	map = kzalloc_obj(*map);
 	if (!map)
@@ -940,24 +1068,47 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		goto get_err;
 	}
 
-	map->attach = dma_buf_attach(map->buf, sess->dev);
-	if (IS_ERR(map->attach)) {
-		dev_err(sess->dev, "Failed to attach dmabuf\n");
-		err = PTR_ERR(map->attach);
-		goto attach_err;
+	/*
+	 * Map through the file's CB. A file on the pooled session may have
+	 * several candidate CBs: if one has no room (-ENOMEM) the next pooled
+	 * CB is tried, and when none can place the buffer the request fails
+	 * with -ENOSPC.
+	 */
+	while ((sess = fastrpc_fl_next_cb(fl, &pos))) {
+		map->attach = dma_buf_attach(map->buf, sess->dev);
+		/*
+		 * A failed attach says nothing about room in this CB, so it ends
+		 * the search. Only -ENOMEM from the mapping below, which is what a
+		 * full CB returns, moves on to the next CB.
+		 */
+		if (IS_ERR(map->attach)) {
+			dev_err(sess->dev, "Failed to attach dmabuf\n");
+			err = PTR_ERR(map->attach);
+			goto attach_err;
+		}
+
+		table = dma_buf_map_attachment_unlocked(map->attach, DMA_BIDIRECTIONAL);
+		if (!IS_ERR(table))
+			break;
+
+		err = PTR_ERR(table);
+		dma_buf_detach(map->buf, map->attach);
+		if (err != -ENOMEM)
+			goto attach_err;
 	}
 
-	table = dma_buf_map_attachment_unlocked(map->attach, DMA_BIDIRECTIONAL);
-	if (IS_ERR(table)) {
-		err = PTR_ERR(table);
-		goto map_err;
+	if (!sess) {
+		if (err == -ENOMEM && fastrpc_fl_pooled(fl))
+			err = -ENOSPC;
+		goto attach_err;
 	}
 	map->table = table;
 
 	if (attr & FASTRPC_ATTR_SECUREMAP)
 		map->dma_addr = sg_phys(map->table->sgl);
 	else
-		map->dma_addr = fastrpc_compute_dma_addr(fl, sg_dma_address(map->table->sgl));
+		map->dma_addr = sg_dma_address(map->table->sgl) +
+					fastrpc_sid_offset(fl->cctx, sess);
 	for_each_sg(map->table->sgl, sgl, map->table->nents,
 		sgl_index)
 		map->size += sg_dma_len(sgl);
@@ -1081,7 +1232,7 @@ static u64 fastrpc_get_payload_size(struct fastrpc_invoke_ctx *ctx, int metalen)
 
 static int fastrpc_create_maps(struct fastrpc_invoke_ctx *ctx)
 {
-	struct device *dev = ctx->fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(ctx->fl);
 	int i, err;
 
 	for (i = 0; i < ctx->nscalars; ++i) {
@@ -1177,7 +1328,7 @@ static struct fastrpc_phy_page *fastrpc_phy_page_start(struct fastrpc_invoke_buf
 
 static int fastrpc_get_args(u32 kernel, struct fastrpc_invoke_ctx *ctx)
 {
-	struct device *dev = ctx->fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(ctx->fl);
 	union fastrpc_remote_arg *rpra;
 	struct fastrpc_invoke_buf *list;
 	struct fastrpc_phy_page *pages;
@@ -1197,8 +1348,8 @@ static int fastrpc_get_args(u32 kernel, struct fastrpc_invoke_ctx *ctx)
 
 	ctx->msg_sz = pkt_size;
 
-	if (ctx->fl->sctx->sid)
-		err = fastrpc_buf_alloc(ctx->fl, dev, pkt_size, &ctx->buf);
+	if (fastrpc_fl_has_sid(ctx->fl))
+		err = fastrpc_buf_alloc(ctx->fl, pkt_size, &ctx->buf);
 	else
 		err = fastrpc_remote_heap_alloc(ctx->fl, dev, pkt_size, &ctx->buf);
 	if (err)
@@ -1503,7 +1654,8 @@ static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
 	spin_unlock_irqrestore(&fl->cctx->lock, flags);
 
 	if (handle == FASTRPC_INIT_HANDLE && !kernel) {
-		dev_warn_ratelimited(fl->sctx->dev, "user app trying to send a kernel RPC message (%d)\n",  handle);
+		dev_warn_ratelimited(fastrpc_fl_dev(fl),
+				     "user app trying to send a kernel RPC message (%d)\n", handle);
 		err = -EPERM;
 		goto out;
 	}
@@ -1570,13 +1722,187 @@ bail:
 	}
 
 	if (err)
-		dev_dbg(fl->sctx->dev, "Error: Invoke Failed %d\n", err);
-
+		dev_dbg(fastrpc_fl_dev(fl), "Error: Invoke Failed %d\n", err);
 out:
 	spin_lock_irqsave(&fl->cctx->lock, flags);
 	fastrpc_channel_update_invoke_cnt(fl->cctx, false);
 	spin_unlock_irqrestore(&fl->cctx->lock, flags);
 	return err;
+}
+
+/*
+ * Take the first free CB that is not pooled, with cctx->lock held. Without
+ * pooling every CB qualifies; with pooling these are the reserved ones.
+ */
+static struct fastrpc_session_ctx *__fastrpc_session_alloc(struct fastrpc_channel_ctx *cctx)
+{
+	int i;
+
+	for (i = 0; i < cctx->sesscount; i++) {
+		struct fastrpc_session_ctx *session = &cctx->session[i];
+
+		if (!session->used && session->valid &&
+		    session->role == FASTRPC_CB_DEDICATED) {
+			session->used = true;
+			return session;
+		}
+	}
+
+	return NULL;
+}
+
+/* Take the first free CB for @fl. The CB is not bound to the file */
+static struct fastrpc_session_ctx *fastrpc_session_alloc(struct fastrpc_user *fl)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_session_ctx *session;
+	unsigned long flags;
+
+	spin_lock_irqsave(&cctx->lock, flags);
+	session = __fastrpc_session_alloc(cctx);
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	return session;
+}
+
+static void fastrpc_session_free(struct fastrpc_channel_ctx *cctx,
+				 struct fastrpc_session_ctx *session)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&cctx->lock, flags);
+	session->used = false;
+	spin_unlock_irqrestore(&cctx->lock, flags);
+}
+
+/*
+ * Give @fl its session if it has none: the pooled session when @pooled, else
+ * the first free CB. A file that has a session keeps it; a session is
+ * allocated once and never moved.
+ *
+ * Returns 0 if it bound a session now, 1 if the file already had one, and
+ * -EBUSY if no suitable session is available.
+ */
+static int fastrpc_session_bind(struct fastrpc_user *fl, bool pooled)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_session_ctx *session = NULL;
+	unsigned long flags;
+	int err = 0;
+
+	spin_lock_irqsave(&cctx->lock, flags);
+	if (fl->sctx) {
+		err = 1;
+		goto unlock;
+	}
+
+	if (pooled) {
+		if (cctx->sid_pooling_active)
+			session = &cctx->pool_sess;
+	} else {
+		session = __fastrpc_session_alloc(cctx);
+	}
+
+	if (!session) {
+		err = -EBUSY;
+		goto unlock;
+	}
+
+	WRITE_ONCE(fl->sctx, session);
+
+unlock:
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	return err;
+}
+
+/* Drop the file's session, if it has one */
+static void fastrpc_session_unbind(struct fastrpc_user *fl)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_session_ctx *session;
+	unsigned long flags;
+
+	spin_lock_irqsave(&cctx->lock, flags);
+	session = fl->sctx;
+	if (session) {
+		if (session != &cctx->pool_sess)
+			session->used = false;
+		WRITE_ONCE(fl->sctx, NULL);
+	}
+	spin_unlock_irqrestore(&cctx->lock, flags);
+}
+
+/*
+ * Give a file that attaches or creates a PD its session and its client_id.
+ * The client_id identifies the file's PD to the DSP. It comes from an IDA and
+ * starts at 1, because 0 is what kernel invokes send.
+ *
+ * A file that has a session but no client_id yet got the session from an
+ * allocation through the device fd. It keeps it and gets its client_id here:
+ * a session is never moved. A file that has a client_id already attached or
+ * created, or had its attach or create interrupted: it keeps the id and the
+ * session and carries on, as the original driver did.
+ *
+ * The caller holds fl->mutex: attach and create decide the session and the
+ * client_id of the file, so two of them on one file must not overlap.
+ */
+static int fastrpc_client_init(struct fastrpc_user *fl, bool pooled)
+{
+	int id, err;
+
+	lockdep_assert_held(&fl->mutex);
+
+	/* A call that needs a CB of its own must not find the pool */
+	if (!pooled && fastrpc_fl_pooled(fl))
+		return -EACCES;
+
+	if (fl->client_id)
+		return 0;
+
+	err = fastrpc_session_bind(fl, pooled);
+	if (err < 0)
+		return err;
+
+	id = ida_alloc_min(&fl->cctx->client_ida, 1, GFP_KERNEL);
+	if (id < 0) {
+		/* err is 1 if the file had the session already, and then it stays */
+		if (!err)
+			fastrpc_session_unbind(fl);
+		return id;
+	}
+
+	fl->client_id = id;
+	fl->sess_adopted = err;
+
+	return 0;
+}
+
+/*
+ * Undo fastrpc_client_init(): the file goes back to what it had before. A
+ * session it adopted stays, one that was bound for it is dropped.
+ */
+static void fastrpc_client_exit(struct fastrpc_user *fl)
+{
+	if (fl->client_id) {
+		ida_free(&fl->cctx->client_ida, fl->client_id);
+		fl->client_id = 0;
+	}
+	if (!fl->sess_adopted)
+		fastrpc_session_unbind(fl);
+	fl->sess_adopted = false;
+}
+
+/*
+ * The DSP may still be creating the PD when attach or create is interrupted or
+ * times out, so the client_id and the session must stay: release sends the DSP
+ * release call for that id, and a retry carries on with it. Any other error
+ * undoes fastrpc_client_init().
+ */
+static void fastrpc_client_init_failed(struct fastrpc_user *fl, int err)
+{
+	if (err != -ERESTARTSYS && err != -ETIMEDOUT)
+		fastrpc_client_exit(fl);
 }
 
 static bool is_session_rejected(struct fastrpc_user *fl, bool unsigned_pd_request)
@@ -1617,7 +1943,7 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	if (!cctx->remote_heap || !cctx->remote_heap->dma_addr ||
 	    !cctx->remote_heap->size) {
 		err = -ENOMEM;
-		dev_dbg(fl->sctx->dev,
+		dev_dbg(fastrpc_fl_dev(fl),
 			"remote heap memory region is not added\n");
 		return err;
 	}
@@ -1641,6 +1967,14 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 		err = PTR_ERR(name);
 		goto err;
 	}
+
+	/* Static PDs exist on the ADSP only: a CB of its own */
+	err = fastrpc_client_init(fl, false);
+	if (err) {
+		kfree(name);
+		goto err;
+	}
+
 	inbuf.client_id = fl->client_id;
 	inbuf.namelen = init.namelen;
 	inbuf.pageslen = 0;
@@ -1684,6 +2018,7 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	return 0;
 err_invoke:
 	cctx->audio_init_mem = false;
+	fastrpc_client_init_failed(fl, err);
 	kfree(name);
 err:
 	kfree(args);
@@ -1734,6 +2069,29 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 		goto err;
 	}
 
+	/*
+	 * The unsigned attribute decides the session: an unsigned PD uses the
+	 * pooled CBs when pooling is active, a signed PD takes a CB of its own.
+	 * Without pooling both take the first free CB, as before.
+	 */
+	fl->is_unsigned_pd = unsigned_module;
+
+	/*
+	 * A signed PD must never run on the pooled session. Nothing binds the
+	 * pool before the PD type is known, so this should not happen; fail the
+	 * call instead of trying to move the file, as the buffers it may already
+	 * hold are mapped in a pooled CB.
+	 */
+	if (!fl->is_unsigned_pd && fastrpc_fl_pooled(fl)) {
+		err = -EACCES;
+		goto err;
+	}
+
+	err = fastrpc_client_init(fl, fl->cctx->sid_pooling_active &&
+				  fl->is_unsigned_pd);
+	if (err)
+		goto err;
+
 	inbuf.client_id = fl->client_id;
 	inbuf.namelen = strlen(current->comm) + 1;
 	inbuf.filelen = init.filelen;
@@ -1745,13 +2103,12 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	if (init.filelen && init.filefd) {
 		err = fastrpc_map_create(fl, init.filefd, init.filelen, 0, &map, true, 0);
 		if (err)
-			goto err;
+			goto err_client;
 	}
 
 	memlen = ALIGN(max(INIT_FILELEN_MAX, (int)init.filelen * 4),
 		       1024 * 1024);
-	err = fastrpc_buf_alloc(fl, fl->sctx->dev, memlen,
-				&imem);
+	err = fastrpc_buf_alloc(fl, memlen, &imem);
 	if (err)
 		goto err_alloc;
 
@@ -1801,43 +2158,12 @@ err_invoke:
 	fastrpc_buf_free(imem);
 err_alloc:
 	fastrpc_map_put(map);
+err_client:
+	fastrpc_client_init_failed(fl, err);
 err:
 	kfree(args);
 
 	return err;
-}
-
-static struct fastrpc_session_ctx *fastrpc_session_alloc(
-					struct fastrpc_user *fl)
-{
-	struct fastrpc_channel_ctx *cctx = fl->cctx;
-	struct fastrpc_session_ctx *session = NULL;
-	unsigned long flags;
-	int i;
-
-	spin_lock_irqsave(&cctx->lock, flags);
-	for (i = 0; i < cctx->sesscount; i++) {
-		if (!cctx->session[i].used && cctx->session[i].valid) {
-			cctx->session[i].used = true;
-			session = &cctx->session[i];
-			/* any non-zero ID will work, session_idx + 1 is the simplest one */
-			fl->client_id = i + 1;
-			break;
-		}
-	}
-	spin_unlock_irqrestore(&cctx->lock, flags);
-
-	return session;
-}
-
-static void fastrpc_session_free(struct fastrpc_channel_ctx *cctx,
-				 struct fastrpc_session_ctx *session)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&cctx->lock, flags);
-	session->used = false;
-	spin_unlock_irqrestore(&cctx->lock, flags);
 }
 
 static int fastrpc_release_current_dsp_process(struct fastrpc_user *fl)
@@ -1861,14 +2187,30 @@ static int fastrpc_device_release(struct inode *inode, struct file *file)
 	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
 	struct fastrpc_channel_ctx *cctx = fl->cctx;
 	unsigned long flags;
+	int release_err = 0;
 
-	fastrpc_release_current_dsp_process(fl);
+	/*
+	 * Only a file that attached or created a PD has a client_id, and only
+	 * then does the DSP know about it. A file that merely allocated
+	 * through the device fd has nothing to release on the DSP.
+	 */
+	if (fl->client_id)
+		release_err = fastrpc_release_current_dsp_process(fl);
 
 	spin_lock_irqsave(&cctx->lock, flags);
 	list_del(&fl->user);
 	spin_unlock_irqrestore(&cctx->lock, flags);
 
-	fastrpc_session_free(cctx, fl->sctx);
+	/*
+	 * Give the client_id back only if the DSP confirmed it is done with
+	 * the process. Otherwise the DSP may still hold the PD, and a new
+	 * file must not be handed the same id.
+	 */
+	if (fl->client_id && !release_err)
+		ida_free(&cctx->client_ida, fl->client_id);
+	fl->client_id = 0;
+
+	fastrpc_session_unbind(fl);
 	file->private_data = NULL;
 	/* Release the reference taken in fastrpc_device_open */
 	fastrpc_user_put(fl);
@@ -1910,19 +2252,14 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
 	fl->cctx = cctx;
 	fl->is_secure_dev = fdevice->secure;
 
-	fl->sctx = fastrpc_session_alloc(fl);
-	if (!fl->sctx) {
-		dev_err(&cctx->rpdev->dev, "No session available\n");
-		mutex_destroy(&fl->mutex);
-		kfree(fl);
-		fastrpc_channel_ctx_put(cctx);
-		return -EBUSY;
-	}
+	/*
+	 * No session yet: it is allocated when the process attaches or
+	 * creates a PD.
+	 */
 
 	spin_lock_irqsave(&cctx->lock, flags);
 	if (!cctx->rpdev) {
 		spin_unlock_irqrestore(&cctx->lock, flags);
-		fastrpc_session_free(cctx, fl->sctx);
 		mutex_destroy(&fl->mutex);
 		kfree(fl);
 		fastrpc_channel_ctx_put(cctx);
@@ -1945,7 +2282,20 @@ static int fastrpc_dmabuf_alloc(struct fastrpc_user *fl, char __user *argp)
 	if (copy_from_user(&bp, argp, sizeof(bp)))
 		return -EFAULT;
 
-	err = fastrpc_buf_alloc(fl, fl->sctx->dev, bp.size, &buf);
+	/*
+	 * This call can run on a file that has not attached or created a PD
+	 * (the library's rpcmem does it when no DMA heap is available). The
+	 * type of the PD is not known yet, and a buffer allocated here stays
+	 * mapped in its CB until it is freed, so it must never land on the
+	 * pooled CBs, which unsigned PDs share: the file gets a CB of its own.
+	 * If all of them are taken this fails with -EBUSY, which is deliberate:
+	 * failing is safer than exposing the buffer.
+	 */
+	err = fastrpc_session_bind(fl, false);
+	if (err < 0)
+		return err;
+
+	err = fastrpc_buf_alloc(fl, bp.size, &buf);
 	if (err)
 		return err;
 	exp_info.ops = &fastrpc_dma_buf_ops;
@@ -1979,17 +2329,27 @@ static int fastrpc_dmabuf_alloc(struct fastrpc_user *fl, char __user *argp)
 static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 {
 	struct fastrpc_invoke_args args[1];
-	int client_id = fl->client_id;
+	int client_id;
+	int err;
 	u32 sc;
 
+	err = fastrpc_client_init(fl, false);
+	if (err)
+		return err;
+
+	client_id = fl->client_id;
 	args[0].ptr = (u64)(uintptr_t) &client_id;
 	args[0].length = sizeof(client_id);
 	args[0].fd = -1;
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_ATTACH, 1, 0);
 	fl->pd = pd;
 
-	return fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
-				       sc, &args[0]);
+	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
+				      sc, &args[0]);
+	if (err)
+		fastrpc_client_init_failed(fl, err);
+
+	return err;
 }
 
 static int fastrpc_invoke(struct fastrpc_user *fl, char __user *argp)
@@ -2050,6 +2410,77 @@ static int fastrpc_get_info_from_dsp(struct fastrpc_user *fl, uint32_t *dsp_attr
 				       FASTRPC_SCALARS(0, 1, 1), args);
 }
 
+/*
+ * Ask the DSP for its capabilities on behalf of @fl, for the case that the
+ * capabilities were not cached at probe time.
+ *
+ * A file that has a session asks through it. A file that has none yet (it did
+ * not attach or create, and did not allocate through the device fd) is not
+ * given one: the query goes through the first free CB, as the probe-time query
+ * does, on a user of its own, and the file stays unbound.
+ */
+static int fastrpc_query_dsp_attributes(struct fastrpc_user *fl,
+					uint32_t *dsp_attributes)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_user *tmp;
+	unsigned long flags;
+	int err;
+
+	if (READ_ONCE(fl->sctx))
+		return fastrpc_get_info_from_dsp(fl, dsp_attributes, FASTRPC_MAX_DSP_ATTRIBUTES);
+
+	tmp = kzalloc_obj(*tmp);
+	if (!tmp)
+		return -ENOMEM;
+
+	spin_lock_init(&tmp->lock);
+	mutex_init(&tmp->mutex);
+	INIT_LIST_HEAD(&tmp->pending);
+	INIT_LIST_HEAD(&tmp->maps);
+	INIT_LIST_HEAD(&tmp->mmaps);
+	INIT_LIST_HEAD(&tmp->user);
+	tmp->cctx = cctx;
+	tmp->pd = ROOT_PD;
+	kref_init(&tmp->refcount);
+	/* Keep cctx alive for the duration of this user context */
+	fastrpc_channel_ctx_get(cctx);
+
+	tmp->sctx = fastrpc_session_alloc(tmp);
+	if (!tmp->sctx) {
+		fastrpc_user_put(tmp);
+		return -EBUSY;
+	}
+
+	/* Linked, so that fastrpc_rpmsg_remove() can abort the query */
+	spin_lock_irqsave(&cctx->lock, flags);
+	list_add_tail(&tmp->user, &cctx->users);
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	err = fastrpc_get_info_from_dsp(tmp, dsp_attributes, FASTRPC_MAX_DSP_ATTRIBUTES);
+
+	/*
+	 * On -ETIMEDOUT fastrpc_internal_invoke() leaves the ctx parked on
+	 * tmp->pending for a late DSP answer or an SSR, and
+	 * fastrpc_notify_users() finds it only through cctx->users, so tmp must
+	 * stay linked then. The ctx holds a reference, so tmp is freed, and
+	 * unlinked by fastrpc_user_free(), after the ctx is gone. Every other
+	 * outcome leaves no ctx behind. list_del_init(), not list_del():
+	 * fastrpc_user_free() removes tmp from this list again.
+	 */
+	if (err != -ETIMEDOUT) {
+		spin_lock_irqsave(&cctx->lock, flags);
+		list_del_init(&tmp->user);
+		spin_unlock_irqrestore(&cctx->lock, flags);
+	}
+
+	fastrpc_session_free(cctx, tmp->sctx);
+	tmp->sctx = NULL;
+	fastrpc_user_put(tmp);
+
+	return err;
+}
+
 static int fastrpc_get_info_from_kernel(struct fastrpc_ioctl_capability *cap,
 					struct fastrpc_user *fl)
 {
@@ -2071,7 +2502,7 @@ static int fastrpc_get_info_from_kernel(struct fastrpc_ioctl_capability *cap,
 	if (!dsp_attributes)
 		return -ENOMEM;
 
-	err = fastrpc_get_info_from_dsp(fl, dsp_attributes, FASTRPC_MAX_DSP_ATTRIBUTES);
+	err = fastrpc_query_dsp_attributes(fl, dsp_attributes);
 	if (err == DSP_UNSUPPORTED_API) {
 		dev_info(&cctx->rpdev->dev,
 			 "Warning: DSP capabilities not supported\n");
@@ -2152,7 +2583,7 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 {
 	struct fastrpc_invoke_args args[1] = { [0] = { 0 } };
 	struct fastrpc_munmap_req_msg req_msg;
-	struct device *dev = fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(fl);
 	int err;
 	u32 sc;
 
@@ -2180,8 +2611,12 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 {
 	struct fastrpc_buf *buf = NULL, *iter, *b;
 	struct fastrpc_req_munmap req;
-	struct device *dev = fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(fl);
 	int err;
+
+	err = fastrpc_session_required(fl);
+	if (err)
+		return err;
 
 	if (copy_from_user(&req, argp, sizeof(req)))
 		return -EFAULT;
@@ -2220,9 +2655,13 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	struct fastrpc_mmap_rsp_msg rsp_msg;
 	struct fastrpc_phy_page pages;
 	struct fastrpc_req_mmap req;
-	struct device *dev = fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(fl);
 	int err;
 	u32 sc;
+
+	err = fastrpc_session_required(fl);
+	if (err)
+		return err;
 
 	if (copy_from_user(&req, argp, sizeof(req)))
 		return -EFAULT;
@@ -2241,7 +2680,7 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR)
 		err = fastrpc_remote_heap_alloc(fl, dev, req.size, &buf);
 	else
-		err = fastrpc_buf_alloc(fl, dev, req.size, &buf);
+		err = fastrpc_buf_alloc(fl, req.size, &buf);
 
 	if (err) {
 		dev_err(dev, "failed to allocate buffer\n");
@@ -2321,7 +2760,7 @@ static int fastrpc_req_mem_unmap_impl(struct fastrpc_user *fl, struct fastrpc_me
 	struct fastrpc_mem_unmap_req_msg req_msg = { 0 };
 	int err = 0;
 	u32 sc;
-	struct device *dev = fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(fl);
 
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(iter, m, &fl->maps, node) {
@@ -2361,6 +2800,11 @@ static int fastrpc_req_mem_unmap_impl(struct fastrpc_user *fl, struct fastrpc_me
 static int fastrpc_req_mem_unmap(struct fastrpc_user *fl, char __user *argp)
 {
 	struct fastrpc_mem_unmap req;
+	int err;
+
+	err = fastrpc_session_required(fl);
+	if (err)
+		return err;
 
 	if (copy_from_user(&req, argp, sizeof(req)))
 		return -EFAULT;
@@ -2376,10 +2820,14 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 	struct fastrpc_mem_unmap req_unmap = { 0 };
 	struct fastrpc_phy_page pages = { 0 };
 	struct fastrpc_mem_map req;
-	struct device *dev = fl->sctx->dev;
+	struct device *dev = fastrpc_fl_dev(fl);
 	struct fastrpc_map *map = NULL;
 	int err;
 	u32 sc;
+
+	err = fastrpc_session_required(fl);
+	if (err)
+		return err;
 
 	if (copy_from_user(&req, argp, sizeof(req)))
 		return -EFAULT;
@@ -2445,6 +2893,41 @@ err_invoke:
 	return err;
 }
 
+/*
+ * Attach and create decide the session and the client_id of the file. Two of
+ * them on one file, from two threads, must therefore not overlap. fl->mutex is held
+ * for the whole call, including the DSP round trip; it only delays another
+ * attach or create on the same file.
+ */
+static int fastrpc_init_ioctl(struct fastrpc_user *fl, unsigned int cmd,
+			      char __user *argp)
+{
+	int err;
+
+	err = mutex_lock_interruptible(&fl->mutex);
+	if (err)
+		return err;
+
+	switch (cmd) {
+	case FASTRPC_IOCTL_INIT_ATTACH:
+		err = fastrpc_init_attach(fl, ROOT_PD);
+		break;
+	case FASTRPC_IOCTL_INIT_ATTACH_SNS:
+		err = fastrpc_init_attach(fl, SENSORS_PD);
+		break;
+	case FASTRPC_IOCTL_INIT_CREATE_STATIC:
+		err = fastrpc_init_create_static_process(fl, argp);
+		break;
+	default:
+		err = fastrpc_init_create_process(fl, argp);
+		break;
+	}
+
+	mutex_unlock(&fl->mutex);
+
+	return err;
+}
+
 static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
 				 unsigned long arg)
 {
@@ -2457,16 +2940,10 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
 		err = fastrpc_invoke(fl, argp);
 		break;
 	case FASTRPC_IOCTL_INIT_ATTACH:
-		err = fastrpc_init_attach(fl, ROOT_PD);
-		break;
 	case FASTRPC_IOCTL_INIT_ATTACH_SNS:
-		err = fastrpc_init_attach(fl, SENSORS_PD);
-		break;
 	case FASTRPC_IOCTL_INIT_CREATE_STATIC:
-		err = fastrpc_init_create_static_process(fl, argp);
-		break;
 	case FASTRPC_IOCTL_INIT_CREATE:
-		err = fastrpc_init_create_process(fl, argp);
+		err = fastrpc_init_ioctl(fl, cmd, argp);
 		break;
 	case FASTRPC_IOCTL_ALLOC_DMA_BUFF:
 		err = fastrpc_dmabuf_alloc(fl, argp);
@@ -2537,6 +3014,7 @@ static int fastrpc_cb_probe(struct platform_device *pdev)
 	sess->coherent = of_property_read_bool(dev->of_node, "dma-coherent");
 	dev_set_drvdata(dev, sess);
 	sess->sid = sid;
+	sess->role = FASTRPC_CB_DEDICATED;
 
 	if (cctx->domain_id == CDSP_DOMAIN_ID)
 		dma_bits = cctx->soc_data->dma_addr_bits_cdsp;
@@ -2621,6 +3099,101 @@ static int fastrpc_device_register(struct device *dev, struct fastrpc_channel_ct
 	}
 
 	return err;
+}
+
+static int fastrpc_sess_cmp(const void *a, const void *b)
+{
+	const struct fastrpc_session_ctx *sa = a, *sb = b;
+
+	return cmp_int(sa->sid, sb->sid);
+}
+
+/*
+ * Decide whether the CBs of this channel are pooled, and give them their roles.
+ *
+ * Pooling is for the CDSP only, and only when the DSP firmware reports the
+ * ROOTPD_RPC_HEAP_SUPPORT attribute, which is present only on firmware that has
+ * the security change SID pooling needs. If the attribute is absent, zero, or the
+ * capability query failed, nothing changes and every CB stays classic.
+ *
+ * The CBs are ordered by "reg" (the SID). The first FASTRPC_RESERVED_CBS keep one
+ * process per CB, whether it is the root PD or a signed PD, and the rest form
+ * the pool. A request on the pool is tried on its CBs in this order, from the
+ * first one. Pooling stays off if fewer than FASTRPC_MIN_POOL_CBS would be left.
+ *
+ * This runs once, from the capability worker, before the device nodes are
+ * registered: no file exists yet, so nothing can be using a session.
+ *
+ * It is not run again. If the probe-time capability query fails or times out,
+ * pooling stays off until the next probe, even if a later on-demand query
+ * succeeds: the roles of the CBs cannot change once files hold sessions, so a
+ * late decision would not reach them anyway.
+ */
+static void fastrpc_pool_setup(struct fastrpc_channel_ctx *cctx, struct device *rdev)
+{
+	struct fastrpc_session_ctx *sess;
+	int i, nreserved = FASTRPC_RESERVED_CBS;
+	unsigned long flags;
+	bool active = false;
+
+	if (cctx->domain_id != CDSP_DOMAIN_ID)
+		return;
+
+	spin_lock_irqsave(&cctx->lock, flags);
+
+	/*
+	 * Only firmware that reports ROOTPD_RPC_HEAP_SUPPORT has the security
+	 * change SID pooling needs. Without it, or if the capability query
+	 * failed, every CB stays dedicated.
+	 */
+	if (!cctx->valid_attributes || !cctx->dsp_attributes[ROOTPD_RPC_HEAP_SUPPORT]) {
+		dev_info(rdev, "SID pooling not enabled: the DSP does not report support\n");
+		goto unlock;
+	}
+
+	if (cctx->sesscount - nreserved < FASTRPC_MIN_POOL_CBS) {
+		dev_info(rdev, "SID pooling not enabled: only %d CBs\n",
+			 cctx->sesscount);
+		goto unlock;
+	}
+
+	sort(cctx->session, cctx->sesscount, sizeof(cctx->session[0]),
+	     fastrpc_sess_cmp, NULL);
+
+	/*
+	 * The pooled session shares a single device-less fl->sctx across every
+	 * pooled CB, but each buffer is still allocated against its own CB's
+	 * real device, so coherency is correct per buffer either way. Still,
+	 * mixing dma-coherent and non-coherent CBs in the same pool would be a
+	 * surprising platform description; refuse to pool rather than guess.
+	 */
+	for (i = nreserved + 1; i < cctx->sesscount; i++) {
+		if (dev_is_dma_coherent(cctx->session[i].dev) !=
+		    dev_is_dma_coherent(cctx->session[nreserved].dev)) {
+			dev_info(rdev, "SID pooling not enabled: the pooled CBs differ in dma-coherent\n");
+			goto unlock;
+		}
+	}
+
+	for (i = 0; i < cctx->sesscount; i++) {
+		sess = &cctx->session[i];
+
+		if (i < nreserved)
+			sess->role = FASTRPC_CB_DEDICATED;
+		else
+			sess->role = FASTRPC_CB_POOLED;
+	}
+
+	cctx->pool_sess.valid = true;
+	cctx->sid_pooling_active = true;
+	active = true;
+
+unlock:
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	if (active)
+		dev_info(rdev, "SID pooling enabled: %d pooled CBs\n",
+			 cctx->sesscount - nreserved);
 }
 
 static int fastrpc_get_domain_id(const char *domain)
@@ -2870,6 +3443,13 @@ err_cleanup_register:
 	fastrpc_user_put(fl);
 
 register_devices:
+	/*
+	 * Decide about SID pooling once, now that the capabilities are cached
+	 * (or known to be missing) and the query's session has been released.
+	 * It must happen before the device nodes appear.
+	 */
+	fastrpc_pool_setup(cctx, rdev);
+
 	if (fastrpc_register_devices(cctx, rpdev))
 		dev_err(rdev, "failed to register device nodes\n");
 	return;
@@ -3003,6 +3583,7 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	atomic_set(&data->teardown, 0);
 	data->invoke_cnt = 0;
 	init_waitqueue_head(&data->ssr_wait_queue);
+	ida_init(&data->client_ida);
 	data->domain_id = domain_id;
 	data->rpdev = rpdev;
 	dev_set_drvdata(&rpdev->dev, data);
