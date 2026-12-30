@@ -313,8 +313,7 @@ static void coresight_disable_sink(struct coresight_device *csdev)
 static int coresight_enable_link(struct coresight_device *csdev,
 				 struct coresight_device *parent,
 				 struct coresight_device *child,
-				 struct coresight_device *source,
-				 enum cs_mode mode)
+				 struct coresight_device *source)
 {
 	int link_subtype;
 	struct coresight_connection *inconn, *outconn;
@@ -331,7 +330,7 @@ static int coresight_enable_link(struct coresight_device *csdev,
 	if (link_subtype == CORESIGHT_DEV_SUBTYPE_LINK_SPLIT && IS_ERR(outconn))
 		return PTR_ERR(outconn);
 
-	return link_ops(csdev)->enable(csdev, inconn, outconn, mode);
+	return link_ops(csdev)->enable(csdev, inconn, outconn);
 }
 
 static void coresight_disable_link(struct coresight_device *csdev,
@@ -534,7 +533,7 @@ int coresight_enable_path(struct coresight_path *path, enum cs_mode mode,
 		case CORESIGHT_DEV_TYPE_LINK:
 			parent = list_prev_entry(nd, link)->csdev;
 			child = list_next_entry(nd, link)->csdev;
-			ret = coresight_enable_link(csdev, parent, child, source, mode);
+			ret = coresight_enable_link(csdev, parent, child, source);
 			if (ret)
 				goto err_disable_helpers;
 			break;
@@ -679,20 +678,32 @@ struct coresight_device *coresight_get_sink_by_id(u32 id)
  *
  * @csdev: The coresight device to get a reference on.
  *
- * Return true in successful case and power up the device.
- * Return false when failed to get reference of module.
+ * Return true on success and power up the device.
+ * Return false if a reference cannot be obtained or the device cannot be
+ * powered up.
  */
 static bool coresight_get_ref(struct coresight_device *csdev)
 {
 	struct device *dev = csdev->dev.parent;
+	int ret;
 
 	/* Make sure the driver can't be removed */
 	if (!try_module_get(dev->driver->owner))
 		return false;
 	/* Make sure the device can't go away */
 	get_device(dev);
-	pm_runtime_get_sync(dev);
+
+	/* Make sure the device is powered on */
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0)
+		goto err_pm;
+
 	return true;
+
+err_pm:
+	put_device(dev);
+	module_put(dev->driver->owner);
+	return false;
 }
 
 /**
