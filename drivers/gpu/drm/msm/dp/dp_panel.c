@@ -189,6 +189,7 @@ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel)
 
 	panel = container_of(msm_dp_panel, struct msm_dp_panel_private, msm_dp_panel);
 	dpcd = msm_dp_panel->dpcd;
+	memset(&msm_dp_panel->link_info, 0, sizeof(msm_dp_panel->link_info));
 	rc = drm_dp_read_dpcd_caps(panel->aux, dpcd);
 	if (rc)
 		return rc;
@@ -377,6 +378,8 @@ int msm_dp_panel_read_link_caps(struct msm_dp_panel *msm_dp_panel,
 				panel->link->link_caps.num_lanes);
 		return -EINVAL;
 	}
+
+	msm_dp_panel->link_info = panel->link->link_caps;
 
 	if (drm_dp_is_branch(msm_dp_panel->dpcd)) {
 		count = drm_dp_read_sink_count(panel->aux);
