@@ -121,6 +121,7 @@ struct pci_pwrctrl_tc9563 {
 	struct gpio_desc *reset_gpio;
 	struct i2c_adapter *adapter;
 	struct i2c_client *client;
+	bool powered;
 };
 
 /*
@@ -250,12 +251,18 @@ static int tc9563_pwrctrl_disable_port(struct pci_pwrctrl_tc9563 *tc9563,
 	if (!cfg->disable_port)
 		return 0;
 
-	if (port == TC9563_DSP1) {
+	switch (port) {
+	case TC9563_DSP1:
 		seq = dsp1_pwroff_seq;
 		len = ARRAY_SIZE(dsp1_pwroff_seq);
-	} else {
+		break;
+	case TC9563_DSP2:
 		seq = dsp2_pwroff_seq;
 		len = ARRAY_SIZE(dsp2_pwroff_seq);
+		break;
+	default:
+		/* Only external downstream ports DSP1/DSP2 can be powered off */
+		return 0;
 	}
 
 	ret = tc9563_pwrctrl_i2c_bulk_write(tc9563->client, seq, len);
@@ -517,8 +524,25 @@ static int tc9563_pwrctrl_parse_device_dt(struct pci_pwrctrl_tc9563 *tc9563,
 	struct of_phandle_args args;
 	int ret;
 
-	cfg->ep_reset_gpio = TC9563_GPIO_NONE;
-	cfg->ep_pwr_en_gpio = TC9563_GPIO_NONE;
+	/*
+	 * Parse the endpoint GPIOs even for a disabled port, so that its
+	 * endpoint can be held in reset on the right line.
+	 */
+	ret = of_parse_phandle_with_fixed_args(node, "ep-pwr-en-gpio", 2, 0, &args);
+	if (ret && ret != -ENOENT)
+		return ret;
+	if (!ret) {
+		cfg->ep_pwr_en_gpio = args.args[0];
+		of_node_put(args.np);
+	}
+
+	ret = of_parse_phandle_with_fixed_args(node, "ep-reset-gpio", 2, 0, &args);
+	if (ret && ret != -ENOENT)
+		return ret;
+	if (!ret) {
+		cfg->ep_reset_gpio = args.args[0];
+		of_node_put(args.np);
+	}
 
 	/* Disable port if the status of the port is disabled. */
 	if (!of_device_is_available(node)) {
@@ -533,18 +557,6 @@ static int tc9563_pwrctrl_parse_device_dt(struct pci_pwrctrl_tc9563 *tc9563,
 	ret = of_property_read_u32(node, "aspm-l1-entry-delay-ns", &cfg->l1_delay);
 	if (ret && ret != -EINVAL)
 		return ret;
-
-	ret = of_parse_phandle_with_fixed_args(node, "ep-pwr-en-gpio", 2, 0, &args);
-	if (ret && ret != -ENOENT)
-		return ret;
-	else if(!ret)
-		cfg->ep_pwr_en_gpio = args.args[0];
-
-	ret = of_parse_phandle_with_fixed_args(node, "ep-reset-gpio", 2, 0, &args);
-	if (ret && ret != -ENOENT)
-		return ret;
-	else if(!ret)
-		cfg->ep_reset_gpio = args.args[0];
 
 	ret = of_property_read_u32(node, "toshiba,tx-amplitude-microvolt", &cfg->tx_amp);
 	if (ret && ret != -EINVAL)
@@ -564,9 +576,14 @@ static int tc9563_pwrctrl_power_off(struct pci_pwrctrl *pwrctrl)
 	struct pci_pwrctrl_tc9563 *tc9563 = container_of(pwrctrl,
 					struct pci_pwrctrl_tc9563, pwrctrl);
 
+	if (!tc9563->powered)
+		return 0;
+
 	gpiod_set_value(tc9563->reset_gpio, 1);
 
 	regulator_bulk_disable(ARRAY_SIZE(tc9563->supplies), tc9563->supplies);
+
+	tc9563->powered = false;
 
 	return 0;
 }
@@ -583,6 +600,8 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 				    tc9563->supplies);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "cannot enable regulators\n");
+
+	tc9563->powered = true;
 
 	gpiod_set_value(tc9563->reset_gpio, 0);
 
@@ -609,6 +628,10 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 			dev_err(dev, "Assert EP reset failed\n");
 			goto power_off;
 		}
+
+		/* Keep the endpoint of a disabled port unpowered and in reset */
+		if (cfg->disable_port)
+			continue;
 
 		ret = tc9563_pwrctrl_ep_pwr_en(tc9563, i, true, cfg->ep_pwr_en_gpio);
 		if (ret) {
@@ -710,6 +733,12 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 
 	pci_pwrctrl_init(&tc9563->pwrctrl, dev);
 
+	/* Ports that are not described in DT have no endpoint GPIOs */
+	for (int i = 0; i < TC9563_MAX; i++) {
+		tc9563->cfg[i].ep_reset_gpio = TC9563_GPIO_NONE;
+		tc9563->cfg[i].ep_pwr_en_gpio = TC9563_GPIO_NONE;
+	}
+
 	port = TC9563_USP;
 	ret = tc9563_pwrctrl_parse_device_dt(tc9563, node, port);
 	if (ret) {
@@ -723,7 +752,10 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 	 * and so on.
 	 */
 	for_each_child_of_node_scoped(node, child) {
-		port++;
+		/* Only DSP1..DSP3 are described as child nodes */
+		if (++port > TC9563_DSP3)
+			break;
+
 		ret = tc9563_pwrctrl_parse_device_dt(tc9563, child, port);
 		if (ret)
 			break;
@@ -748,12 +780,10 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 
 	ret = devm_pci_pwrctrl_device_set_ready(dev, &tc9563->pwrctrl);
 	if (ret)
-		goto power_off;
+		goto remove_i2c;
 
 	return 0;
 
-power_off:
-	tc9563_pwrctrl_power_off(&tc9563->pwrctrl);
 remove_i2c:
 	i2c_unregister_device(tc9563->client);
 	put_device(&tc9563->adapter->dev);
