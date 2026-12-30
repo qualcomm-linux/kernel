@@ -10462,30 +10462,30 @@
 
 					/* note: compute-cb@9 is secure */
 
-					compute-cb@10 {
+					compute-cb@c {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <10>;
+						reg = <0xc>;
 						iommus = <&apps_smmu 0x0c0c 0x20>;
 						dma-coherent;
 					};
 
-					compute-cb@11 {
+					compute-cb@d {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <11>;
+						reg = <0xd>;
 						iommus = <&apps_smmu 0x0c0d 0x20>;
 						dma-coherent;
 					};
 
-					compute-cb@12 {
+					compute-cb@e {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <12>;
+						reg = <0xe>;
 						iommus = <&apps_smmu 0x0c0e 0x20>;
 						dma-coherent;
 					};
 
-					compute-cb@13 {
+					compute-cb@f {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <13>;
+						reg = <0xf>;
 						iommus = <&apps_smmu 0x0c0f 0x20>;
 						dma-coherent;
 					};
