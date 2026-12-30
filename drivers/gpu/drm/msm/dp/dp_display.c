@@ -12,10 +12,12 @@
 #include <linux/phy/phy.h>
 #include <linux/delay.h>
 #include <linux/string_choices.h>
+#include <linux/workqueue.h>
 #include <drm/display/drm_dp_aux_bus.h>
 #include <drm/display/drm_hdmi_audio_helper.h>
 #include <drm/display/drm_dp_mst_helper.h>
 #include <drm/drm_edid.h>
+#include <drm/drm_probe_helper.h>
 
 #include "msm_drv.h"
 #include "msm_kms.h"
@@ -96,6 +98,40 @@ struct msm_dp_display_private {
 	void __iomem *pixel_base[DP_STREAM_MAX];
 	size_t pixel_len[DP_STREAM_MAX];
 };
+
+struct msm_dp_link_status_bad_work {
+	struct work_struct work;
+	struct drm_connector *connector;
+};
+
+static void msm_dp_link_status_bad_work_fn(struct work_struct *work)
+{
+	struct msm_dp_link_status_bad_work *w =
+		container_of(work, struct msm_dp_link_status_bad_work, work);
+
+	drm_connector_set_link_status_property(w->connector, DRM_MODE_LINK_STATUS_BAD);
+	drm_kms_helper_connector_hotplug_event(w->connector);
+	kfree(w);
+}
+
+/*
+ * Marking link_status BAD takes dev->mode_config.connection_mutex, which the
+ * HPD IRQ thread and the atomic commit path that call this already hold (or
+ * nest under dp->plugged_lock / mst_lock in a way that would invert against
+ * it), so do it from a work item instead of the caller's context.
+ */
+void msm_dp_display_set_link_status_bad(struct drm_connector *connector)
+{
+	struct msm_dp_link_status_bad_work *w;
+
+	w = kzalloc(sizeof(*w), GFP_KERNEL);
+	if (!w)
+		return;
+
+	w->connector = connector;
+	INIT_WORK(&w->work, msm_dp_link_status_bad_work_fn);
+	schedule_work(&w->work);
+}
 
 struct msm_dp_desc {
 	phys_addr_t io_start;
@@ -775,6 +811,14 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 		return -ENOTCONN;
 
 	/* Serialized by modeset lock or mst_lock. */
+	dp->ctrl->mst_fec = msm_dp_display->mst_active && msm_dp_display->mst_fec;
+	/*
+	 * dp->panel is only used for initial mainlink training; MST streams
+	 * carry their own dsc_enabled. Clear it so a prior SST DSC session's
+	 * flag can't leak into FEC_READY sequencing for a non-FEC MST hub.
+	 */
+	if (msm_dp_display->mst_active)
+		dp->panel->msm_dp_mode.dsc_enabled = false;
 	if (msm_dp_display->link_ready)
 		return 0;
 
@@ -792,7 +836,14 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 		force_link_train = true;
 		dp->ctrl->plugged = dp->plugged;
 
-		rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
+		/*
+		 * Hold off msm_dp_hpd_unplug_handle()'s link_params reset
+		 * until training finishes publishing its own result; it takes
+		 * the same lock, so this just makes the two mutually
+		 * exclusive instead of letting them interleave.
+		 */
+		scoped_guard(mutex, &dp->plugged_lock)
+			rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
 		if (rc) {
 			DRM_ERROR("Failed link training (rc=%d)\n", rc);
 			// TODO: schedule drm_connector_set_link_status_property()
@@ -803,8 +854,21 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 	}
 
 	rc = msm_dp_ctrl_prepare_stream_on(dp->ctrl, dp->panel, force_link_train);
-	if (rc)
+	if (rc) {
+		/*
+		 * Only this call trained the link from scratch (no other
+		 * stream is active); undo on_link()'s clocks/PHY/FEC state
+		 * instead of leaving link_ready false with them still live.
+		 */
+		if (!msm_dp_display->active_stream_mask) {
+			msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
+			if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
+				msm_dp_ctrl_reinit_phy(dp->ctrl);
+			else
+				msm_dp_display_host_phy_exit(dp);
+		}
 		goto err_pm_put;
+	}
 
 	msm_dp_display->link_ready = true;
 
@@ -883,6 +947,7 @@ static int msm_dp_display_disable(struct msm_dp_display_private *dp,
 	msm_dp_display->active_stream_mask &= ~BIT(msm_dp_panel->stream_id);
 
 	msm_dp_panel_disable_vsc_sdp(msm_dp_panel);
+	msm_dp_ctrl_stop_dsc(dp->ctrl, msm_dp_panel);
 
 	msm_dp_ctrl_off_pixel_clk(dp->ctrl, msm_dp_panel->stream_id);
 
@@ -2016,6 +2081,7 @@ int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
 {
 	int rc;
 	struct msm_dp_display_private *dp;
+	struct drm_connector *connector = msm_dp_panel->connector;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
@@ -2025,6 +2091,8 @@ int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
 	rc = msm_dp_display_enable(dp, msm_dp_panel, slots);
 	if (rc) {
 		DRM_ERROR("DP display enable failed, rc=%d\n", rc);
+		msm_dp_display_set_link_status_bad(connector);
+		msm_dp_display_unprepare(msm_dp_display);
 		return rc;
 	}
 
@@ -2107,7 +2175,14 @@ void msm_dp_display_unprepare(struct msm_dp *msm_dp_display)
 	if (dp->link->sink_count == 0)
 		msm_dp_link_psm_config(dp->link, &dp->link->link_caps, true);
 
-	msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
+	/*
+	 * msm_dp_irq_hpd_handle() takes this same lock around
+	 * msm_dp_ctrl_link_maintenance(), which touches the same FEC/DSC
+	 * and clock state as off_link(); take it here too so an HPD IRQ
+	 * can't run link maintenance concurrently with this teardown.
+	 */
+	scoped_guard(mutex, &dp->plugged_lock)
+		msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
 
 	if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
 		/* re-init the PHY so that we can listen to Dongle disconnect */

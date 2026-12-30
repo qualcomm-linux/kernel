@@ -123,6 +123,8 @@ struct msm_dp_vc_tu_mapping_table {
 };
 
 struct msm_dp_ctrl_private {
+	bool fec_ready;
+	bool fec_enabled;
 	struct msm_dp_ctrl msm_dp_ctrl;
 	struct drm_device *drm_dev;
 	struct device *dev;
@@ -632,6 +634,8 @@ static void msm_dp_ctrl_config_ctrl_streams(struct msm_dp_ctrl_private *ctrl,
 
 	tbd = msm_dp_link_get_test_bits_depth(ctrl->link,
 					      msm_dp_panel->msm_dp_mode.bpp);
+	if (msm_dp_panel->msm_dp_mode.dsc_enabled)
+		tbd = DP_TEST_BIT_DEPTH_8 >> DP_TEST_BIT_DEPTH_SHIFT;
 
 	config |= tbd << DP_CONFIGURATION_CTRL_BPC_SHIFT;
 
@@ -1964,6 +1968,94 @@ end:
 	return ret;
 }
 
+static void msm_dp_ctrl_stop_fec(struct msm_dp_ctrl_private *ctrl)
+{
+	u32 value;
+
+	value = msm_dp_read_link(ctrl, REG_DP_MAINLINK_CTRL);
+	if (value & DP_MAINLINK_CTRL_FEC_ENABLE) {
+		value &= ~DP_MAINLINK_CTRL_FEC_ENABLE;
+		msm_dp_write_link(ctrl, REG_DP_MAINLINK_CTRL, value);
+		msm_dp_read_link(ctrl, REG_DP_MAINLINK_CTRL);
+		usleep_range(1000, 1100);
+	}
+
+	value &= ~DP_MAINLINK_CTRL_FEC_SEQ_MODE;
+	msm_dp_write_link(ctrl, REG_DP_MAINLINK_CTRL, value);
+	if (ctrl->fec_ready)
+		drm_dp_dpcd_write_byte(ctrl->aux, DP_FEC_CONFIGURATION, 0);
+
+	ctrl->fec_ready = false;
+	ctrl->fec_enabled = false;
+}
+
+void msm_dp_ctrl_stop_dsc(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *panel)
+{
+	struct msm_dp_ctrl_private *ctrl =
+		container_of(msm_dp_ctrl, struct msm_dp_ctrl_private, msm_dp_ctrl);
+
+	/*
+	 * msm_dp_panel_disable_dsc() writes MMSS_DP_DSC_DTO* in pixel_base,
+	 * which must stay clocked; skip it when the stream pixel clock is
+	 * already gated (e.g. a repeat call from off_link() after disable()
+	 * has turned the clock off).
+	 */
+	if (panel->msm_dp_mode.dsc_enabled && ctrl->stream_clks_on[panel->stream_id])
+		msm_dp_panel_config_dsc(panel, false, ctrl->mst_mode);
+
+	/* MST owns per-port decompression and keeps FEC until link teardown. */
+	if (msm_dp_ctrl->mst_fec ||
+	    (!ctrl->fec_ready && !panel->msm_dp_mode.dsc_enabled))
+		return;
+
+	drm_dp_dpcd_write_byte(ctrl->aux, DP_DSC_ENABLE, 0);
+	msm_dp_ctrl_stop_fec(ctrl);
+}
+
+static int msm_dp_ctrl_start_fec(struct msm_dp_ctrl_private *ctrl,
+				 struct msm_dp_panel *panel)
+{
+	u32 value;
+	u8 status = 0;
+	int ret, i;
+
+	if ((!panel->msm_dp_mode.dsc_enabled && !ctrl->msm_dp_ctrl.mst_fec) ||
+	    ctrl->fec_enabled)
+		return 0;
+
+	ret = drm_dp_dpcd_write_byte(ctrl->aux, DP_FEC_STATUS,
+				     DP_FEC_DECODE_EN_DETECTED |
+				     DP_FEC_DECODE_DIS_DETECTED);
+	if (ret < 0)
+		return ret;
+
+	value = msm_dp_read_link(ctrl, REG_DP_MAINLINK_CTRL);
+	value |= DP_MAINLINK_CTRL_FEC_ENABLE | DP_MAINLINK_CTRL_FEC_SEQ_MODE;
+
+	/* Retry after a possible collision between FEC enable and video blanking. */
+	for (i = 0; i < 3; i++) {
+		msm_dp_write_link(ctrl, REG_DP_MAINLINK_CTRL, value);
+		usleep_range(900, 1000);
+		ret = drm_dp_dpcd_read_byte(ctrl->aux, DP_FEC_STATUS, &status);
+		if (ret < 0)
+			return ret;
+		if (!(status & DP_FEC_DECODE_EN_DETECTED))
+			continue;
+
+		ctrl->fec_enabled = true;
+		if (ctrl->msm_dp_ctrl.mst_fec)
+			return 0;
+
+		ret = drm_dp_dpcd_write_byte(ctrl->aux, DP_DSC_ENABLE,
+					     DP_DECOMPRESSION_EN);
+		if (ret < 0)
+			return ret;
+		return 0;
+	}
+
+	return -ETIMEDOUT;
+}
+
 static int msm_dp_ctrl_setup_main_link(struct msm_dp_ctrl_private *ctrl,
 			struct msm_dp_panel *panel,
 			int *training_step)
@@ -1975,6 +2067,15 @@ static int msm_dp_ctrl_setup_main_link(struct msm_dp_ctrl_private *ctrl,
 
 	if (ctrl->link->sink_request & DP_TEST_LINK_PHY_TEST_PATTERN)
 		return ret;
+
+	if (panel->msm_dp_mode.dsc_enabled || ctrl->msm_dp_ctrl.mst_fec) {
+		ret = drm_dp_dpcd_write_byte(ctrl->aux, DP_FEC_CONFIGURATION,
+					     DP_FEC_READY);
+		if (ret < 0)
+			return ret;
+		ctrl->fec_ready = true;
+		ctrl->fec_enabled = false;
+	}
 
 	/*
 	 * As part of previous calls, DP controller state might have
@@ -2273,6 +2374,8 @@ static int msm_dp_ctrl_deinitialize_mainlink(struct msm_dp_ctrl_private *ctrl,
 
 	phy = ctrl->phy;
 
+	msm_dp_ctrl_stop_dsc(&ctrl->msm_dp_ctrl, panel);
+	msm_dp_ctrl_stop_fec(ctrl);
 	msm_dp_ctrl_mainlink_disable(ctrl);
 
 	msm_dp_ctrl_reset(&ctrl->msm_dp_ctrl, panel);
@@ -2296,6 +2399,15 @@ static int msm_dp_ctrl_link_maintenance(struct msm_dp_ctrl_private *ctrl,
 
 	msm_dp_ctrl_push_idle(&ctrl->msm_dp_ctrl);
 
+	/*
+	 * Clear the hardware FEC_ENABLE bit before retraining so the
+	 * re-enable below is a genuine 0-to-1 transition; mainlink_enable()
+	 * only touches RESET/ENABLE and would otherwise leave FEC_ENABLE set
+	 * across retrain, hiding the edge the sink needs to redetect FEC.
+	 */
+	if (panel->msm_dp_mode.dsc_enabled || ctrl->msm_dp_ctrl.mst_fec)
+		msm_dp_ctrl_stop_fec(ctrl);
+
 	ctrl->link->phy_params.p_level = 0;
 	ctrl->link->phy_params.v_level = 0;
 
@@ -2305,10 +2417,31 @@ static int msm_dp_ctrl_link_maintenance(struct msm_dp_ctrl_private *ctrl,
 
 	msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
 
+	if (panel->msm_dp_mode.dsc_enabled &&
+	    !msm_dp_dsc_fits_link(&panel->msm_dp_mode,
+				  ctrl->link->link_params.rate,
+				  ctrl->link->link_params.num_lanes,
+				  ctrl->mst_mode)) {
+		ret = -ENOSPC;
+		goto end;
+	}
+
 	msm_dp_write_link(ctrl, REG_DP_STATE_CTRL, DP_STATE_CTRL_SEND_VIDEO);
 
-	ret = msm_dp_ctrl_wait4video_ready(ctrl);
+	if (panel->msm_dp_mode.dsc_enabled || ctrl->msm_dp_ctrl.mst_fec) {
+		ret = msm_dp_ctrl_start_fec(ctrl, panel);
+		if (ret)
+			goto end;
+	}
+
+	if (!panel->msm_dp_mode.dsc_enabled)
+		ret = msm_dp_ctrl_wait4video_ready(ctrl);
 end:
+	if (ret && panel->msm_dp_mode.dsc_enabled) {
+		msm_dp_ctrl_push_idle(&ctrl->msm_dp_ctrl);
+		msm_dp_ctrl_stop_dsc(&ctrl->msm_dp_ctrl, panel);
+		msm_dp_display_set_link_status_bad(panel->connector);
+	}
 	return ret;
 }
 
@@ -2822,7 +2955,7 @@ static void msm_dp_ctrl_mst_calculate_rg(struct msm_dp_ctrl_private *ctrl,
 	u64 pclk = panel->msm_dp_mode.drm_mode.clock;
 	u64 lclk = 0;
 	u64 lanes = ctrl->link->link_params.num_lanes;
-	u64 bpp = panel->msm_dp_mode.bpp;
+	u64 bpp = msm_dp_mode_bpp_x16(&panel->msm_dp_mode, lanes, true);
 	u64 pbn = slots[panel->stream_id].pbn;
 	u64 numerator, denominator, temp, temp1, scaled_target_sc;
 	u32 x_int = 0, y_frac_enum = 0;
@@ -2831,8 +2964,12 @@ static void msm_dp_ctrl_mst_calculate_rg(struct msm_dp_ctrl_private *ctrl,
 	lclk = ctrl->link->link_params.rate;
 
 	/* min_slot_cnt */
-	numerator = pclk * bpp * 64 * 1000;
-	denominator = lclk * lanes * 8 * 1000;
+	numerator = pclk * bpp * 64;
+	denominator = lclk * lanes * 8 * 16;
+	if (ctrl->msm_dp_ctrl.mst_fec) {
+		numerator *= MSM_DP_MST_FEC_PAYLOAD_DEN;
+		denominator *= MSM_DP_MST_FEC_PAYLOAD_NUM;
+	}
 	min_slot_cnt = drm_fixp_from_fraction(numerator, denominator);
 
 	/* max_slot_cnt */
@@ -2918,8 +3055,11 @@ int msm_dp_ctrl_prepare_stream_on(struct msm_dp_ctrl *msm_dp_ctrl,
 		}
 	}
 
-	if (force_link_train || !msm_dp_ctrl_channel_eq_ok(ctrl))
-		msm_dp_ctrl_link_retrain(ctrl, panel);
+	if (force_link_train || !msm_dp_ctrl_channel_eq_ok(ctrl)) {
+		ret = msm_dp_ctrl_link_retrain(ctrl, panel);
+		if (ret)
+			return ret;
+	}
 
 	/* stop txing train pattern to end link training */
 	msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
@@ -2941,6 +3081,22 @@ int msm_dp_ctrl_on_stream(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *
 	ctrl = container_of(msm_dp_ctrl, struct msm_dp_ctrl_private, msm_dp_ctrl);
 
 	ctrl->mst_mode = mst_active;
+	if (mst_active && (panel->link_info.rate != ctrl->link->link_params.rate ||
+			   panel->link_info.num_lanes != ctrl->link->link_params.num_lanes)) {
+		drm_err(ctrl->drm_dev, "MST link changed after bandwidth allocation\n");
+		ret = -ENOSPC;
+		goto stop_dsc;
+	}
+
+	if (panel->msm_dp_mode.dsc_enabled &&
+	    (!msm_dp_ctrl->wide_bus_en ||
+	     !msm_dp_dsc_fits_link(&panel->msm_dp_mode,
+				   ctrl->link->link_params.rate,
+				   ctrl->link->link_params.num_lanes,
+				   mst_active))) {
+		ret = -ENOSPC;
+		goto stop_dsc;
+	}
 
 	pixel_rate = panel->msm_dp_mode.drm_mode.clock;
 
@@ -2951,7 +3107,7 @@ int msm_dp_ctrl_on_stream(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *
 
 	ret = msm_dp_ctrl_on_pixel_clk(ctrl, pixel_rate, panel->stream_id);
 	if (ret)
-		return ret;
+		goto stop_dsc;
 
 	/*
 	 * Set up transfer unit values and set controller state to send
@@ -2969,7 +3125,7 @@ int msm_dp_ctrl_on_stream(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *
 	msm_dp_ctrl_config_msa(ctrl, panel,
 		ctrl->link->link_params.rate);
 
-	msm_dp_panel_config_dsc(panel, false, ctrl->mst_mode);
+	msm_dp_panel_config_dsc(panel, panel->msm_dp_mode.dsc_enabled, mst_active);
 
 	if (!ctrl->mst_mode)
 		msm_dp_ctrl_setup_tr_unit(ctrl, panel);
@@ -2980,16 +3136,34 @@ int msm_dp_ctrl_on_stream(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *
 
 	ret = msm_dp_ctrl_mst_send_act(msm_dp_ctrl, panel);
 	if (ret)
-		return ret;
+		goto stop_stream;
 
-	ret = msm_dp_ctrl_wait4video_ready(ctrl);
-	if (ret)
-		return ret;
+	if (panel->msm_dp_mode.dsc_enabled || msm_dp_ctrl->mst_fec) {
+		ret = msm_dp_ctrl_start_fec(ctrl, panel);
+		if (ret)
+			goto stop_stream;
+	}
+
+	if (!panel->msm_dp_mode.dsc_enabled) {
+		ret = msm_dp_ctrl_wait4video_ready(ctrl);
+		if (ret)
+			goto stop_stream;
+	}
 
 	mainlink_ready = msm_dp_ctrl_mainlink_ready(ctrl);
 	drm_dbg_dp(ctrl->drm_dev,
 		"mainlink %s\n", mainlink_ready ? "READY" : "NOT READY");
 
+	return 0;
+
+stop_stream:
+	msm_dp_ctrl_push_vcpf(msm_dp_ctrl, panel);
+	msm_dp_ctrl_stop_dsc(msm_dp_ctrl, panel);
+	msm_dp_ctrl_off_pixel_clk(msm_dp_ctrl, panel->stream_id);
+	return ret;
+
+stop_dsc:
+	msm_dp_ctrl_stop_dsc(msm_dp_ctrl, panel);
 	return ret;
 }
 
@@ -3015,6 +3189,8 @@ void msm_dp_ctrl_off_link(struct msm_dp_ctrl *msm_dp_ctrl,
 	ctrl = container_of(msm_dp_ctrl, struct msm_dp_ctrl_private, msm_dp_ctrl);
 	phy = ctrl->phy;
 
+	msm_dp_ctrl_stop_dsc(msm_dp_ctrl, panel);
+	msm_dp_ctrl_stop_fec(ctrl);
 	msm_dp_ctrl_mainlink_disable(ctrl);
 	msm_dp_ctrl_mst_config(ctrl, false);
 
