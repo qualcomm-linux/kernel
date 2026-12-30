@@ -14,6 +14,7 @@
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_crtc.h>
+#include <drm/drm_edid.h>
 #include <drm/drm_file.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_framebuffer.h>
@@ -219,6 +220,14 @@ struct dpu_encoder_virt {
 	struct drm_dsc_config *dsc;
 	struct drm_dsc_config dp_dsc;
 	u32 dp_dsc_extra_pclk;
+
+	/*
+	 * Whether DP peripheral flush is needed for this commit. Latched once
+	 * in atomic_enable() so _dpu_encoder_trigger_flush() doesn't have to
+	 * re-derive it from dsc/connector state on every frame while holding
+	 * enc_spinlock with IRQs disabled.
+	 */
+	bool needs_periph_flush;
 };
 
 #define to_dpu_encoder_virt(x) container_of(x, struct dpu_encoder_virt, base)
@@ -270,6 +279,18 @@ bool dpu_encoder_needs_periph_flush(struct dpu_encoder_phys *phys_enc)
 
 	return phys_enc->hw_intf->cap->type == INTF_DP &&
 	       msm_dp_needs_periph_flush(priv->kms->dp[disp_info->h_tile_instance[0]], mode);
+}
+
+/*
+ * dpu_encoder_derive_needs_periph_flush - compute whether DP PPS/SDP updates
+ *	need a peripheral flush on each commit, for caching in atomic_enable()
+ */
+static bool dpu_encoder_derive_needs_periph_flush(struct dpu_encoder_virt *dpu_enc,
+						   const struct drm_display_mode *mode)
+{
+	return dpu_enc->dsc ||
+		(dpu_enc->connector &&
+		 drm_mode_is_420_only(&dpu_enc->connector->display_info, mode));
 }
 
 /**
@@ -1387,6 +1408,8 @@ static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
 
 	cur_mode = &dpu_enc->base.crtc->state->adjusted_mode;
 
+	dpu_enc->needs_periph_flush = dpu_encoder_derive_needs_periph_flush(dpu_enc, cur_mode);
+
 	dpu_enc->wide_bus_en = dpu_encoder_is_widebus_enabled(drm_enc);
 
 	trace_dpu_enc_enable(DRMID(drm_enc), cur_mode->hdisplay,
@@ -1692,6 +1715,11 @@ static void _dpu_encoder_trigger_flush(struct drm_encoder *drm_enc,
 		return;
 	}
 
+	/* DP PPS and SDP updates need a peripheral flush on each commit. */
+	if (ctl->ops.update_pending_flush_periph &&
+	    phys->hw_intf && phys->hw_intf->cap->type == INTF_DP &&
+	    dpu_enc->needs_periph_flush)
+		ctl->ops.update_pending_flush_periph(ctl, phys->hw_intf->idx);
 
 	if (extra_flush_bits && ctl->ops.update_pending_flush)
 		ctl->ops.update_pending_flush(ctl, extra_flush_bits);
