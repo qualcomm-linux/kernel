@@ -95,6 +95,75 @@ static enum drm_mode_status msm_dp_bridge_mode_valid(struct drm_bridge *drm_brid
 	return msm_dp_display_mode_valid(dp, info, mode);
 }
 
+/*
+ * Subclassing drm_bridge_state lets atomic_check() compute this commit's
+ * mode (DSC decision included) exactly once and have atomic_pre_enable()
+ * and atomic_enable() reuse that same result, instead of each independently
+ * re-deriving it against dp->link->link_params -- which link training run
+ * from msm_dp_display_prepare_link() in between those two callbacks can
+ * change. It also means a mode that doesn't fit the link is rejected here,
+ * during check, rather than discovered later in atomic_pre_enable().
+ */
+struct msm_dp_bridge_state {
+	struct drm_bridge_state base;
+	struct msm_dp_display_mode dp_mode;
+};
+
+#define to_msm_dp_bridge_state(x) container_of((x), struct msm_dp_bridge_state, base)
+
+static struct drm_bridge_state *
+msm_dp_bridge_atomic_duplicate_state(struct drm_bridge *bridge)
+{
+	struct msm_dp_bridge_state *state;
+
+	state = kzalloc(sizeof(*state), GFP_KERNEL);
+	if (!state)
+		return NULL;
+
+	__drm_atomic_helper_bridge_duplicate_state(bridge, &state->base);
+
+	return &state->base;
+}
+
+static int msm_dp_bridge_atomic_check(struct drm_bridge *drm_bridge,
+				      struct drm_bridge_state *bridge_state,
+				      struct drm_crtc_state *crtc_state,
+				      struct drm_connector_state *conn_state)
+{
+	struct msm_dp_bridge *dp_bridge = to_dp_bridge(drm_bridge);
+	struct msm_dp *dp = dp_bridge->msm_dp_display;
+	struct msm_dp_bridge_state *dp_bridge_state = to_msm_dp_bridge_state(bridge_state);
+
+	if (WARN_ON(!conn_state))
+		return -ENODEV;
+
+	if (!conn_state->crtc || !crtc_state)
+		return 0;
+
+	return msm_dp_display_build_mode(dp, &conn_state->connector->display_info,
+					 &crtc_state->adjusted_mode,
+					 conn_state->max_bpc,
+					 &dp_bridge_state->dp_mode);
+}
+
+bool msm_dp_bridge_get_cached_mode(struct drm_bridge *bridge,
+				   struct drm_atomic_commit *state,
+				   struct msm_dp_display_mode *dp_mode)
+{
+	struct drm_bridge_state *bridge_state;
+
+	if (!bridge || !state)
+		return false;
+
+	bridge_state = drm_atomic_get_new_bridge_state(state, bridge);
+	if (!bridge_state)
+		return false;
+
+	*dp_mode = to_msm_dp_bridge_state(bridge_state)->dp_mode;
+
+	return true;
+}
+
 void msm_dp_set_dsc_caps(struct msm_dp *dp, u8 num_encoders, u16 max_input_width,
 			 u8 max_dsc_minor)
 {
@@ -103,10 +172,39 @@ void msm_dp_set_dsc_caps(struct msm_dp *dp, u8 num_encoders, u16 max_input_width
 	dp->dsc_caps.max_dsc_minor = max_dsc_minor;
 }
 
+bool
+msm_dp_get_dsc_config(struct msm_dp *dp, struct drm_encoder *encoder,
+		      struct drm_atomic_commit *state,
+		      struct drm_dsc_config *dsc, u32 *num_encoders,
+		      u32 *extra_pclk)
+{
+	struct msm_dp_display_mode mode;
+
+	if (num_encoders)
+		*num_encoders = 0;
+	if (extra_pclk)
+		*extra_pclk = 0;
+	if (!dp || dp->is_edp || !dp->bridge || dp->bridge->encoder != encoder)
+		return false;
+	if (msm_dp_display_get_atomic_mode(dp, state, encoder, &mode) ||
+	    !mode.dsc_enabled)
+		return false;
+
+	if (dsc)
+		*dsc = mode.dsc;
+	if (num_encoders)
+		*num_encoders = mode.dsc_num_encoders;
+	if (extra_pclk)
+		*extra_pclk = mode.dsc_extra_pclk;
+
+	return true;
+}
+
 static const struct drm_bridge_funcs msm_dp_bridge_ops = {
-	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_duplicate_state = msm_dp_bridge_atomic_duplicate_state,
 	.atomic_destroy_state   = drm_atomic_helper_bridge_destroy_state,
 	.atomic_create_state    = drm_atomic_helper_bridge_create_state,
+	.atomic_check           = msm_dp_bridge_atomic_check,
 	.atomic_pre_enable      = msm_dp_bridge_atomic_pre_enable,
 	.atomic_enable          = msm_dp_bridge_atomic_enable,
 	.atomic_disable         = msm_dp_bridge_atomic_disable,
