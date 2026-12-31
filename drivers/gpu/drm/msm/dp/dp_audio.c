@@ -201,39 +201,6 @@ static void msm_dp_audio_setup_acr(struct msm_dp_audio_private *audio)
 	msm_dp_write_link(audio, MMSS_DP_AUDIO_ACR_CTRL, acr_ctrl);
 }
 
-static void msm_dp_audio_safe_to_exit_level(struct msm_dp_audio_private *audio)
-{
-	u32 safe_to_exit_level, mainlink_levels;
-
-	switch (audio->msm_dp_audio.lane_count) {
-	case 1:
-		safe_to_exit_level = 14;
-		break;
-	case 2:
-		safe_to_exit_level = 8;
-		break;
-	case 4:
-		safe_to_exit_level = 5;
-		break;
-	default:
-		safe_to_exit_level = 14;
-		drm_dbg_dp(audio->drm_dev,
-				"setting the default safe_to_exit_level = %u\n",
-				safe_to_exit_level);
-		break;
-	}
-
-	mainlink_levels = msm_dp_read_link(audio, REG_DP_MAINLINK_LEVELS);
-	mainlink_levels &= 0xFE0;
-	mainlink_levels |= safe_to_exit_level;
-
-	drm_dbg_dp(audio->drm_dev,
-		   "mainlink_level = 0x%x, safe_to_exit_level = 0x%x\n",
-		   mainlink_levels, safe_to_exit_level);
-
-	msm_dp_write_link(audio, REG_DP_MAINLINK_LEVELS, mainlink_levels);
-}
-
 static void msm_dp_audio_enable(struct msm_dp_audio_private *audio, bool enable)
 {
 	u32 audio_ctrl;
@@ -297,7 +264,6 @@ int msm_dp_audio_prepare(struct drm_bridge *bridge,
 
 	msm_dp_audio_setup_sdp(audio);
 	msm_dp_audio_setup_acr(audio);
-	msm_dp_audio_safe_to_exit_level(audio);
 	msm_dp_audio_enable(audio, true);
 	msm_dp_display_signal_audio_start(msm_dp_display);
 	msm_dp_display->audio_enabled = true;

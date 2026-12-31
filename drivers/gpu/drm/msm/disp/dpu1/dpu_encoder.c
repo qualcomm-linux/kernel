@@ -14,6 +14,7 @@
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_crtc.h>
+#include <drm/drm_edid.h>
 #include <drm/drm_file.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_framebuffer.h>
@@ -170,6 +171,8 @@ enum dpu_enc_rc_states {
  * @idle_timeout:		idle timeout duration in milliseconds
  * @wide_bus_en:		wide bus is enabled on this interface
  * @dsc:			drm_dsc_config pointer, for DSC-enabled encoders
+ * @dp_dsc:			Committed DP configuration owned by this encoder
+ * @dp_dsc_extra_pclk:		DP DTO tail in source wide-bus pixel clocks
  */
 struct dpu_encoder_virt {
 	struct drm_encoder base;
@@ -215,6 +218,16 @@ struct dpu_encoder_virt {
 
 	/* DSC configuration */
 	struct drm_dsc_config *dsc;
+	struct drm_dsc_config dp_dsc;
+	u32 dp_dsc_extra_pclk;
+
+	/*
+	 * Whether DP peripheral flush is needed for this commit. Latched once
+	 * in atomic_enable() so _dpu_encoder_trigger_flush() doesn't have to
+	 * re-derive it from dsc/connector state on every frame while holding
+	 * enc_spinlock with IRQs disabled.
+	 */
+	bool needs_periph_flush;
 };
 
 #define to_dpu_encoder_virt(x) container_of(x, struct dpu_encoder_virt, base)
@@ -268,6 +281,18 @@ bool dpu_encoder_needs_periph_flush(struct dpu_encoder_phys *phys_enc)
 	       msm_dp_needs_periph_flush(priv->kms->dp[disp_info->h_tile_instance[0]], mode);
 }
 
+/*
+ * dpu_encoder_derive_needs_periph_flush - compute whether DP PPS/SDP updates
+ *	need a peripheral flush on each commit, for caching in atomic_enable()
+ */
+static bool dpu_encoder_derive_needs_periph_flush(struct dpu_encoder_virt *dpu_enc,
+						   const struct drm_display_mode *mode)
+{
+	return dpu_enc->dsc ||
+		(dpu_enc->connector &&
+		 drm_mode_is_420_only(&dpu_enc->connector->display_info, mode));
+}
+
 /**
  * dpu_encoder_is_widebus_enabled - return bool value if widebus is enabled
  * @drm_enc:    Pointer to previously created drm encoder structure
@@ -283,9 +308,24 @@ bool dpu_encoder_is_widebus_enabled(const struct drm_encoder *drm_enc)
 	disp_info = &dpu_enc->disp_info;
 	index = disp_info->h_tile_instance[0];
 
-	if (disp_info->intf_type == INTF_DP)
-		return msm_dp_wide_bus_available(priv->kms->dp[index]);
-	else if (disp_info->intf_type == INTF_DSI)
+	if (disp_info->intf_type == INTF_DP) {
+		if (!msm_dp_wide_bus_available(priv->kms->dp[index]))
+			return false;
+
+		/*
+		 * msm_dp_wide_bus_available() only knows the non-MST sink's
+		 * format. For MST, each dpu_enc is one stream with its own
+		 * connector/mode, so re-check YUV420-ness here the same way
+		 * dpu_encoder_derive_needs_periph_flush() does, instead of
+		 * trusting the shared, stream-agnostic MST answer.
+		 */
+		if (dpu_enc->connector && drm_enc->crtc &&
+		    drm_mode_is_420_only(&dpu_enc->connector->display_info,
+					  &drm_enc->crtc->state->adjusted_mode))
+			return false;
+
+		return true;
+	} else if (disp_info->intf_type == INTF_DSI)
 		return msm_dsi_wide_bus_enabled(priv->kms->dsi[index]);
 
 	return false;
@@ -649,8 +689,15 @@ struct drm_dsc_config *dpu_encoder_get_dsc_config(struct drm_encoder *drm_enc)
 
 	if (dpu_enc->disp_info.intf_type == INTF_DSI)
 		return msm_dsi_get_dsc_config(priv->kms->dsi[index]);
+	if (dpu_enc->disp_info.intf_type == INTF_DP)
+		return dpu_enc->dsc;
 
 	return NULL;
+}
+
+u32 dpu_encoder_get_dsc_extra_pclk(struct drm_encoder *drm_enc)
+{
+	return to_dpu_encoder_virt(drm_enc)->dp_dsc_extra_pclk;
 }
 
 void dpu_encoder_update_topology(struct drm_encoder *drm_enc,
@@ -673,7 +720,15 @@ void dpu_encoder_update_topology(struct drm_encoder *drm_enc,
 		if (dpu_enc->phys_encs[i])
 			topology->num_intf++;
 
-	dsc = dpu_encoder_get_dsc_config(drm_enc);
+	if (disp_info->intf_type == INTF_DP) {
+		unsigned int index = disp_info->h_tile_instance[0];
+
+		msm_dp_get_dsc_config(priv->kms->dp[index], drm_enc, state, NULL,
+				      &topology->num_dsc, NULL);
+		dsc = NULL;
+	} else {
+		dsc = dpu_encoder_get_dsc_config(drm_enc);
+	}
 
 	/* We only support 2 DSC mode (with 2 LM and 1 INTF) */
 	if (dsc) {
@@ -1222,9 +1277,10 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
 	num_dsc = dpu_rm_get_assigned_resources(&dpu_kms->rm, global_state,
 						drm_enc->crtc, DPU_HW_BLK_DSC,
 						hw_dsc, ARRAY_SIZE(hw_dsc));
-	for (i = 0; i < num_dsc; i++) {
-		dpu_enc->hw_dsc[i] = to_dpu_hw_dsc(hw_dsc[i]);
-		dsc_mask |= BIT(dpu_enc->hw_dsc[i]->idx - DSC_0);
+	for (i = 0; i < MAX_CHANNELS_PER_ENC; i++) {
+		dpu_enc->hw_dsc[i] = i < num_dsc ? to_dpu_hw_dsc(hw_dsc[i]) : NULL;
+		if (dpu_enc->hw_dsc[i])
+			dsc_mask |= BIT(dpu_enc->hw_dsc[i]->idx - DSC_0);
 	}
 
 	dpu_enc->dsc_mask = dsc_mask;
@@ -1341,17 +1397,33 @@ static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
 	struct drm_display_mode *cur_mode = NULL;
 
 	dpu_enc = to_dpu_encoder_virt(drm_enc);
-	dpu_enc->dsc = dpu_encoder_get_dsc_config(drm_enc);
 
 	atomic_set(&dpu_enc->frame_done_timeout_cnt, 0);
 
 	mutex_lock(&dpu_enc->enc_lock);
+
+	if (dpu_enc->disp_info.intf_type == INTF_DP) {
+		struct msm_drm_private *priv = drm_enc->dev->dev_private;
+		unsigned int index = dpu_enc->disp_info.h_tile_instance[0];
+
+		if (msm_dp_get_dsc_config(priv->kms->dp[index],
+					  drm_enc, state, &dpu_enc->dp_dsc,
+					  NULL, &dpu_enc->dp_dsc_extra_pclk)) {
+			dpu_enc->dsc = &dpu_enc->dp_dsc;
+		} else {
+			dpu_enc->dsc = NULL;
+		}
+	} else {
+		dpu_enc->dsc = dpu_encoder_get_dsc_config(drm_enc);
+	}
 
 	dpu_enc->commit_done_timedout = false;
 
 	dpu_enc->connector = drm_atomic_get_new_connector_for_encoder(state, drm_enc);
 
 	cur_mode = &dpu_enc->base.crtc->state->adjusted_mode;
+
+	dpu_enc->needs_periph_flush = dpu_encoder_derive_needs_periph_flush(dpu_enc, cur_mode);
 
 	dpu_enc->wide_bus_en = dpu_encoder_is_widebus_enabled(drm_enc);
 
@@ -1658,6 +1730,11 @@ static void _dpu_encoder_trigger_flush(struct drm_encoder *drm_enc,
 		return;
 	}
 
+	/* DP PPS and SDP updates need a peripheral flush on each commit. */
+	if (ctl->ops.update_pending_flush_periph &&
+	    phys->hw_intf && phys->hw_intf->cap->type == INTF_DP &&
+	    dpu_enc->needs_periph_flush)
+		ctl->ops.update_pending_flush_periph(ctl, phys->hw_intf->idx);
 
 	if (extra_flush_bits && ctl->ops.update_pending_flush)
 		ctl->ops.update_pending_flush(ctl, extra_flush_bits);
@@ -2125,6 +2202,17 @@ bool dpu_encoder_is_valid_for_commit(struct drm_encoder *drm_enc)
 			}
 		}
 	}
+
+	/*
+	 * dpu_encoder_mst_atomic_enable() skips dpu_encoder_virt_atomic_enable()
+	 * (and so never arms resource control / IRQs) when msm_dp_mst_stream_enable()
+	 * fails. Without this check, prepare_for_kickoff() would still call
+	 * dpu_encoder_resource_control(KICKOFF) unconditionally on every commit and
+	 * leak a pm_runtime ref and IRQ registration for an encoder that was never
+	 * enabled.
+	 */
+	if (drm_enc->encoder_type == DRM_MODE_ENCODER_DPMST && !dpu_enc->enabled)
+		return false;
 
 	return true;
 }
@@ -2747,15 +2835,20 @@ static const struct drm_encoder_helper_funcs dpu_encoder_helper_funcs = {
 static void dpu_encoder_mst_atomic_enable(struct drm_encoder *enc,
 				      struct drm_atomic_commit *state)
 {
-	msm_dp_mst_stream_enable(enc, state);
+	if (msm_dp_mst_stream_enable(enc, state))
+		return;
+
 	dpu_encoder_virt_atomic_enable(enc, state);
 }
 
 static void dpu_encoder_mst_atomic_disable(struct drm_encoder *enc,
 				       struct drm_atomic_commit *state)
 {
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(enc);
+
 	msm_dp_mst_stream_disable(enc, state);
-	dpu_encoder_virt_atomic_disable(enc, state);
+	if (dpu_enc->enabled)
+		dpu_encoder_virt_atomic_disable(enc, state);
 	msm_dp_mst_stream_post_disable(enc, state);
 }
 

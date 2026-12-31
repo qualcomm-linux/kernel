@@ -14,11 +14,9 @@ struct drm_bridge;
 
 /**
  * struct msm_dp_audio
- * @lane_count: number of lanes configured in current session
  * @bw_code: link rate's bandwidth code for current session
  */
 struct msm_dp_audio {
-	u32 lane_count;
 	u32 bw_code;
 };
 

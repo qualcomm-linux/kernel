@@ -12,10 +12,12 @@
 #include <linux/phy/phy.h>
 #include <linux/delay.h>
 #include <linux/string_choices.h>
+#include <linux/workqueue.h>
 #include <drm/display/drm_dp_aux_bus.h>
 #include <drm/display/drm_hdmi_audio_helper.h>
 #include <drm/display/drm_dp_mst_helper.h>
 #include <drm/drm_edid.h>
+#include <drm/drm_probe_helper.h>
 
 #include "msm_drv.h"
 #include "msm_kms.h"
@@ -96,6 +98,40 @@ struct msm_dp_display_private {
 	void __iomem *pixel_base[DP_STREAM_MAX];
 	size_t pixel_len[DP_STREAM_MAX];
 };
+
+struct msm_dp_link_status_bad_work {
+	struct work_struct work;
+	struct drm_connector *connector;
+};
+
+static void msm_dp_link_status_bad_work_fn(struct work_struct *work)
+{
+	struct msm_dp_link_status_bad_work *w =
+		container_of(work, struct msm_dp_link_status_bad_work, work);
+
+	drm_connector_set_link_status_property(w->connector, DRM_MODE_LINK_STATUS_BAD);
+	drm_kms_helper_connector_hotplug_event(w->connector);
+	kfree(w);
+}
+
+/*
+ * Marking link_status BAD takes dev->mode_config.connection_mutex, which the
+ * HPD IRQ thread and the atomic commit path that call this already hold (or
+ * nest under dp->plugged_lock / mst_lock in a way that would invert against
+ * it), so do it from a work item instead of the caller's context.
+ */
+void msm_dp_display_set_link_status_bad(struct drm_connector *connector)
+{
+	struct msm_dp_link_status_bad_work *w;
+
+	w = kzalloc(sizeof(*w), GFP_KERNEL);
+	if (!w)
+		return;
+
+	w->connector = connector;
+	INIT_WORK(&w->work, msm_dp_link_status_bad_work_fn);
+	schedule_work(&w->work);
+}
 
 struct msm_dp_desc {
 	phys_addr_t io_start;
@@ -528,18 +564,32 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
 
 	dp->panel->video_test = false;
 
-	msm_dp_aux_enable_xfers(dp->aux, false);
-
 	drm_dbg_dp(dp->drm_dev, "Before, type=%d sink_count=%d\n",
 			dp->msm_dp_display.connector_type,
 			dp->link->sink_count);
 
-	if (!dp->plugged)
+	if (!dp->plugged) {
+		msm_dp_aux_enable_xfers(dp->aux, false);
 		return 0;
+	}
 
 	/* Don't forget modes for eDP */
 	if (!dp->msm_dp_display.is_edp)
 		drm_edid_connector_update(dp->msm_dp_display.connector, NULL);
+
+	/*
+	 * This handler only runs on physical unplug, so the sink is already
+	 * gone by the time we get here. Disable AUX transfers before tearing
+	 * down the MST topology so drm_dp_mst_topology_mgr_set_mst()'s
+	 * DP_MSTM_CTRL write (and any DSC-clear writes) fast-fail with
+	 * -ENXIO instead of retrying against a dead link for seconds.
+	 */
+	msm_dp_aux_enable_xfers(dp->aux, false);
+
+	if (dp->msm_dp_display.mst_active) {
+		msm_dp_mst_display_set_mgr_state(&dp->msm_dp_display, false);
+		dp->msm_dp_display.mst_active = false;
+	}
 
 	/* triggered by irq_hdp with sink_count = 0 */
 	if (dp->link->sink_count == 0 || !dp->msm_dp_display.link_ready)
@@ -554,11 +604,6 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
 						 connector_status_disconnected,
 						 dp->panel->dpcd,
 						 dp->panel->downstream_ports);
-
-	if (dp->msm_dp_display.mst_active) {
-		msm_dp_mst_display_set_mgr_state(&dp->msm_dp_display, false);
-		dp->msm_dp_display.mst_active = false;
-	}
 
 	/* signal the disconnect event early to ensure proper teardown */
 	msm_dp_display_handle_plugged_change(&dp->msm_dp_display, false);
@@ -644,6 +689,20 @@ struct msm_dp_panel *msm_dp_display_get_panel(struct msm_dp *msm_dp_display,
 	dp_panel->hw_revision = dp->panel->hw_revision;
 
 	return dp_panel;
+}
+
+void msm_dp_display_get_link_info(struct msm_dp *msm_dp_display,
+				  struct msm_dp_link_info *link_info)
+{
+	struct msm_dp_display_private *dp =
+		container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
+	const struct msm_dp_link_info *trained = &dp->link->link_params;
+
+	*link_info = dp->panel->link_info;
+	if (trained->num_lanes && trained->num_lanes < link_info->num_lanes)
+		link_info->num_lanes = trained->num_lanes;
+	if (trained->rate && trained->rate < link_info->rate)
+		link_info->rate = trained->rate;
 }
 
 static void msm_dp_display_deinit_sub_modules(struct msm_dp_display_private *dp)
@@ -761,6 +820,14 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 		return -ENOTCONN;
 
 	/* Serialized by modeset lock or mst_lock. */
+	dp->ctrl->mst_fec = msm_dp_display->mst_active && msm_dp_display->mst_fec;
+	/*
+	 * dp->panel is only used for initial mainlink training; MST streams
+	 * carry their own dsc_enabled. Clear it so a prior SST DSC session's
+	 * flag can't leak into FEC_READY sequencing for a non-FEC MST hub.
+	 */
+	if (msm_dp_display->mst_active)
+		dp->panel->msm_dp_mode.dsc_enabled = false;
 	if (msm_dp_display->link_ready)
 		return 0;
 
@@ -778,7 +845,14 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 		force_link_train = true;
 		dp->ctrl->plugged = dp->plugged;
 
-		rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
+		/*
+		 * Hold off msm_dp_hpd_unplug_handle()'s link_params reset
+		 * until training finishes publishing its own result; it takes
+		 * the same lock, so this just makes the two mutually
+		 * exclusive instead of letting them interleave.
+		 */
+		scoped_guard(mutex, &dp->plugged_lock)
+			rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
 		if (rc) {
 			DRM_ERROR("Failed link training (rc=%d)\n", rc);
 			// TODO: schedule drm_connector_set_link_status_property()
@@ -789,8 +863,21 @@ int msm_dp_display_prepare_link(struct msm_dp *msm_dp_display)
 	}
 
 	rc = msm_dp_ctrl_prepare_stream_on(dp->ctrl, dp->panel, force_link_train);
-	if (rc)
+	if (rc) {
+		/*
+		 * Only this call trained the link from scratch (no other
+		 * stream is active); undo on_link()'s clocks/PHY/FEC state
+		 * instead of leaving link_ready false with them still live.
+		 */
+		if (!msm_dp_display->active_stream_mask) {
+			msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
+			if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
+				msm_dp_ctrl_reinit_phy(dp->ctrl);
+			else
+				msm_dp_display_host_phy_exit(dp);
+		}
 		goto err_pm_put;
+	}
 
 	msm_dp_display->link_ready = true;
 
@@ -830,10 +917,8 @@ static int msm_dp_display_post_enable(struct msm_dp *msm_dp_display)
 
 	rate = dp->link->link_params.rate;
 
-	if (dp->audio_supported) {
+	if (dp->audio_supported)
 		dp->audio->bw_code = drm_dp_link_rate_to_bw_code(rate);
-		dp->audio->lane_count = dp->link->link_params.num_lanes;
-	}
 
 	/* signal the connect event late to synchronize video and display */
 	msm_dp_display_handle_plugged_change(msm_dp_display, true);
@@ -871,11 +956,200 @@ static int msm_dp_display_disable(struct msm_dp_display_private *dp,
 	msm_dp_display->active_stream_mask &= ~BIT(msm_dp_panel->stream_id);
 
 	msm_dp_panel_disable_vsc_sdp(msm_dp_panel);
+	msm_dp_ctrl_stop_dsc(dp->ctrl, msm_dp_panel);
 
 	msm_dp_ctrl_off_pixel_clk(dp->ctrl, msm_dp_panel->stream_id);
 
 	drm_dbg_dp(dp->drm_dev, "sink count: %d\n", dp->link->sink_count);
 	return 0;
+}
+
+static u32 msm_dp_display_link_rate_khz(const struct msm_dp_link_info *link)
+{
+	return link->num_lanes * link->rate * 8;
+}
+
+static u32 msm_dp_display_ctrl_pclk(const struct msm_dp_display_private *dp,
+				    const struct msm_dp_display_mode *mode)
+{
+	u32 pclk = mode->drm_mode.clock;
+
+	if (mode->out_fmt_is_yuv_420 || dp->wide_bus_supported)
+		pclk /= 2;
+
+	return pclk;
+}
+
+static u32 msm_dp_display_link_pclk(const struct msm_dp_display_mode *mode)
+{
+	if (mode->out_fmt_is_yuv_420)
+		return mode->drm_mode.clock / 2;
+
+	return mode->drm_mode.clock;
+}
+
+static u32 msm_dp_display_choose_bpp(const struct msm_dp_link_info *link,
+				     u32 bpp, u32 pclk)
+{
+	u64 capacity = msm_dp_display_link_rate_khz(link);
+
+	bpp = min_t(u32, bpp, 30);
+
+	do {
+		if ((u64)pclk * bpp <= capacity)
+			return bpp;
+		bpp -= 6;
+	} while (bpp >= 18);
+
+	return 0;
+}
+
+static bool msm_dp_display_can_use_dsc(struct msm_dp *dp,
+				       const struct msm_dp_display_private *display)
+{
+	return !dp->is_edp && !dp->mst_active && display->wide_bus_supported &&
+	       !msm_dp_display_check_video_test(dp) &&
+	       !drm_dp_is_branch(display->panel->dpcd);
+}
+
+static int msm_dp_display_try_dsc(struct msm_dp *dp,
+				  const struct msm_dp_display_private *display,
+				  const struct msm_dp_link_info *link,
+				  struct msm_dp_display_mode *mode)
+{
+	u32 source_bpp = mode->bpp;
+	int ret;
+
+	for (; mode->bpp >= 24; mode->bpp -= 6) {
+		ret = msm_dp_dsc_prepare(display->panel, &dp->dsc_caps, mode, false);
+		if (!ret && msm_dp_dsc_fits_link(mode, link->rate, link->num_lanes, false))
+			return 0;
+
+		mode->dsc_enabled = false;
+	}
+
+	mode->bpp = source_bpp;
+	return -ENOSPC;
+}
+
+/**
+ * msm_dp_display_init_mode - initialize a mode without link budgeting
+ * @dp: Pointer to DP display structure
+ * @info: Display information
+ * @mode: Requested DRM mode
+ * @max_bpc: Maximum requested component depth, or zero for the sink limit
+ * @dp_mode: Candidate mode owned by the caller
+ *
+ * Returns: Zero on success, or a negative errno for invalid source parameters
+ */
+int msm_dp_display_init_mode(struct msm_dp *dp, const struct drm_display_info *info,
+			     const struct drm_display_mode *mode, unsigned int max_bpc,
+			     struct msm_dp_display_mode *dp_mode)
+{
+	struct msm_dp_display_private *display;
+	unsigned int bpc;
+	u32 pclk;
+
+	if (!dp || !info || !mode || !dp_mode || !mode->clock ||
+	    mode->hdisplay <= 0 || mode->vdisplay <= 0)
+		return -EINVAL;
+
+	display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+	memset(dp_mode, 0, sizeof(*dp_mode));
+	bpc = min(info->bpc ?: 8, 10U);
+	if (max_bpc)
+		bpc = min(bpc, max_bpc);
+
+	/* The controller accepts 6, 8 or 10 bpc, not intermediate depths. */
+	bpc = bpc >= 10 ? 10 : bpc >= 8 ? 8 : 6;
+	drm_mode_init(&dp_mode->drm_mode, mode);
+	dp_mode->bpp = bpc * 3;
+	dp_mode->h_active_low = !!(mode->flags & DRM_MODE_FLAG_NHSYNC);
+	dp_mode->v_active_low = !!(mode->flags & DRM_MODE_FLAG_NVSYNC);
+	dp_mode->out_fmt_is_yuv_420 = drm_mode_is_420_only(info, mode);
+	if (dp_mode->out_fmt_is_yuv_420 && !display->link->vsc_sdp_supported)
+		return -EOPNOTSUPP;
+
+	pclk = msm_dp_display_ctrl_pclk(display, dp_mode);
+	if (pclk > DP_MAX_PIXEL_CLK_KHZ)
+		return -ERANGE;
+
+	if (msm_dp_display_check_video_test(dp)) {
+		dp_mode->bpp = msm_dp_display_get_test_bpp(dp);
+		if (!dp_mode->bpp)
+			dp_mode->bpp = 24;
+	}
+
+	return 0;
+}
+
+/**
+ * msm_dp_display_build_mode - calculate a candidate without changing live state
+ * @dp: Pointer to DP display structure
+ * @info: Display information
+ * @mode: Requested DRM mode
+ * @max_bpc: Maximum requested component depth, or zero for the sink limit
+ * @dp_mode: Candidate mode owned by the caller
+ *
+ * Returns: Zero on success, or a negative errno if no configuration fits
+ */
+int msm_dp_display_build_mode(struct msm_dp *dp, const struct drm_display_info *info,
+			      const struct drm_display_mode *mode, unsigned int max_bpc,
+			      struct msm_dp_display_mode *dp_mode)
+{
+	struct msm_dp_display_private *display;
+	struct msm_dp_link_info link;
+	u32 pclk;
+	u64 capacity, needed;
+	int ret;
+
+	ret = msm_dp_display_init_mode(dp, info, mode, max_bpc, dp_mode);
+	if (ret)
+		return ret;
+
+	display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+
+	/*
+	 * dp->link->link_params and panel->dpcd/dsc_dpcd are rewritten by the
+	 * HPD thread (msm_dp_hpd_plug_handle()/msm_dp_hpd_unplug_handle()),
+	 * which isn't serialized against this function by the modeset locks.
+	 * Snapshot them under plugged_lock, the same lock the HPD thread
+	 * holds while updating them, so a concurrent replug can't be observed
+	 * half-applied (e.g. a reset link_params paired with the new sink's
+	 * dpcd, or vice versa).
+	 */
+	scoped_guard(mutex, &display->plugged_lock) {
+		msm_dp_display_get_link_info(dp, &link);
+		if (!link.num_lanes || !link.rate)
+			return -EINVAL;
+
+		pclk = msm_dp_display_link_pclk(dp_mode);
+		capacity = msm_dp_display_link_rate_khz(&link);
+		needed = (u64)pclk * dp_mode->bpp;
+		if (needed <= capacity)
+			return 0;
+
+		if (msm_dp_display_can_use_dsc(dp, display) &&
+		    !msm_dp_display_try_dsc(dp, display, &link, dp_mode))
+			return 0;
+	}
+
+	/*
+	 * The video_test bpp is mandated by the compliance test request, not
+	 * negotiable like the uncompressed lower-bpc fallback below.
+	 */
+	if (!msm_dp_display_check_video_test(dp)) {
+		dp_mode->bpp = msm_dp_display_choose_bpp(&link, dp_mode->bpp, pclk);
+		if (dp_mode->bpp)
+			return 0;
+	}
+
+	drm_dbg_dp(dp->drm_dev,
+		   "mode %s rejected: needs %llu kHz, link carries %llu kHz (%u lanes @ %u)\n",
+		   mode->name, (unsigned long long)needed,
+		   (unsigned long long)capacity,
+		   link.num_lanes, link.rate);
+	return -ENOSPC;
 }
 
 /**
@@ -892,6 +1166,7 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	const u32 num_components = 3, default_bpp = 24;
 	struct msm_dp_display_private *msm_dp_display;
 	struct msm_dp_link_info *link_info;
+	struct msm_dp_display_mode dp_mode;
 	u32 mode_rate_khz = 0, supported_rate_khz = 0, mode_bpp = 0;
 	int mode_pclk_khz = mode->clock;
 	int link_pclk_khz;
@@ -932,8 +1207,12 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	mode_rate_khz = link_pclk_khz * mode_bpp;
 	supported_rate_khz = link_info->num_lanes * link_info->rate * 8;
 
-	if (mode_rate_khz > supported_rate_khz)
+	if (mode_rate_khz > supported_rate_khz) {
+		if (!msm_dp_display_build_mode(dp, info, mode, 0, &dp_mode))
+			return MODE_OK;
+
 		return MODE_BAD;
+	}
 
 	return MODE_OK;
 }
@@ -1411,10 +1690,17 @@ int msm_dp_get_dt_stream_cnt(struct msm_dp *msm_dp_display)
 int msm_dp_mst_register(struct msm_dp *msm_dp_display, unsigned int max_streams)
 {
 	struct msm_dp_display_private *dp;
+	int ret;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
-	return msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
+	ret = msm_dp_mst_mgr_init(msm_dp_display, dp->link, max_streams, dp->aux);
+	if (ret)
+		return ret;
+
+	msm_dp_mst_set_panel(msm_dp_display, dp->panel);
+
+	return 0;
 }
 
 void msm_dp_mst_unregister(struct msm_dp *msm_dp_display)
@@ -1647,6 +1933,9 @@ bool msm_dp_wide_bus_available(const struct msm_dp *msm_dp_display)
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
+	if (msm_dp_display->mst_active)
+		return dp->wide_bus_supported;
+
 	if (dp->panel->msm_dp_mode.out_fmt_is_yuv_420)
 		return false;
 
@@ -1698,6 +1987,57 @@ int msm_dp_modeset_init(struct msm_dp *msm_dp_display, struct drm_device *dev,
 	return 0;
 }
 
+int msm_dp_display_get_atomic_mode(struct msm_dp *dp,
+				   struct drm_atomic_commit *state,
+				   struct drm_encoder *encoder,
+				   struct msm_dp_display_mode *dp_mode)
+{
+	struct msm_dp_display_private *display;
+	struct drm_connector_state *conn_state;
+	struct drm_connector *connector;
+	struct drm_crtc_state *crtc_state;
+	struct drm_crtc *crtc;
+
+	if (!dp || !state || !encoder || !dp_mode)
+		return -EINVAL;
+
+	display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+
+	/*
+	 * atomic_check (msm_dp_bridge_atomic_check()) already computed and
+	 * cached this commit's mode. Reuse it so pre_enable/enable agree with
+	 * what check decided instead of each re-deriving it against
+	 * dp->link->link_params, which msm_dp_display_prepare_link() may have
+	 * changed via link training in between those two callbacks.
+	 */
+	if (dp->bridge && dp->bridge->encoder == encoder &&
+	    msm_dp_bridge_get_cached_mode(dp->bridge, state, dp_mode))
+		return 0;
+
+	connector = drm_atomic_get_new_connector_for_encoder(state, encoder);
+	crtc = connector ? drm_atomic_get_new_crtc_for_encoder(state, encoder) : NULL;
+	if (!connector || !crtc) {
+		/*
+		 * This encoder isn't part of the current atomic state (e.g. a
+		 * color-mgmt-only commit that never touched the connector), so
+		 * its mode isn't changing. Report the already-applied mode
+		 * instead of forcing callers to treat DSC as disabled, which
+		 * would otherwise drop an active DSC reservation.
+		 */
+		*dp_mode = display->panel->msm_dp_mode;
+		return 0;
+	}
+
+	conn_state = drm_atomic_get_new_connector_state(state, connector);
+	crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
+	if (!conn_state || !crtc_state)
+		return -EINVAL;
+
+	return msm_dp_display_build_mode(dp, &connector->display_info,
+					 &crtc_state->adjusted_mode,
+					 conn_state->max_bpc, dp_mode);
+}
+
 int msm_dp_display_set_mode_helper(struct msm_dp *msm_dp_display,
 				   struct drm_atomic_commit *state,
 				   struct drm_encoder *drm_encoder,
@@ -1706,6 +2046,33 @@ int msm_dp_display_set_mode_helper(struct msm_dp *msm_dp_display,
 {
 	struct drm_crtc *crtc;
 	struct drm_crtc_state *crtc_state;
+	struct msm_dp_display_mode mode;
+	const struct msm_dp_display_mode *mst_mode;
+	struct msm_dp_display_private *dp;
+	int ret;
+
+	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
+
+	if (!msm_dp_display->is_edp &&
+	    drm_encoder == msm_dp_display->bridge->encoder) {
+		ret = msm_dp_display_get_atomic_mode(msm_dp_display,
+						     state, drm_encoder, &mode);
+		if (ret)
+			return ret;
+
+		msm_dp_panel->msm_dp_mode = mode;
+		dp->ctrl->wide_bus_en = dp->wide_bus_supported &&
+			!mode.out_fmt_is_yuv_420;
+		return 0;
+	}
+
+	mst_mode = msm_dp_mst_get_mode(msm_dp_display, drm_encoder, state);
+	if (mst_mode) {
+		msm_dp_panel->msm_dp_mode = *mst_mode;
+		dp->ctrl->wide_bus_en = dp->wide_bus_supported &&
+			!mst_mode->out_fmt_is_yuv_420;
+		return 0;
+	}
 
 	crtc = drm_atomic_get_new_crtc_for_encoder(state, drm_encoder);
 	if (!crtc)
@@ -1736,12 +2103,14 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *msm_dp_display,
 		DRM_ERROR("DP display prepare failed, rc=%d\n", rc);
 }
 
-int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
-				 struct msm_dp_panel *msm_dp_panel,
-				 const struct msm_dp_mst_slot_info *slots)
+int msm_dp_display_enable_helper_cb(struct msm_dp *msm_dp_display,
+				    struct msm_dp_panel *msm_dp_panel,
+				    const struct msm_dp_mst_slot_info *slots,
+				    const struct msm_dp_display_enable_cb *cb)
 {
 	int rc;
 	struct msm_dp_display_private *dp;
+	struct drm_connector *connector = msm_dp_panel->connector;
 
 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
 
@@ -1751,19 +2120,49 @@ int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
 	rc = msm_dp_display_enable(dp, msm_dp_panel, slots);
 	if (rc) {
 		DRM_ERROR("DP display enable failed, rc=%d\n", rc);
-		return rc;
+		goto fail;
+	}
+
+	if (cb && cb->pre_post_enable) {
+		rc = cb->pre_post_enable(cb->data);
+		if (rc) {
+			DRM_ERROR("DP display pre-post enable failed, rc=%d\n", rc);
+			goto disable;
+		}
 	}
 
 	rc = msm_dp_display_post_enable(msm_dp_display);
 	if (rc) {
 		DRM_ERROR("DP display post enable failed, rc=%d\n", rc);
+		/*
+		 * Disable the source stream before disabling downstream
+		 * branch decompression, mirroring the normal MST teardown
+		 * order in msm_dp_mst_stream_post_disable().
+		 */
 		msm_dp_display_disable(dp, msm_dp_panel);
-		return rc;
+		if (cb && cb->post_disable)
+			cb->post_disable(cb->data);
+		goto fail;
 	}
 
 	drm_dbg_dp(msm_dp_display->drm_dev, "type=%d Done\n", msm_dp_display->connector_type);
 
 	return 0;
+
+disable:
+	msm_dp_display_disable(dp, msm_dp_panel);
+fail:
+	msm_dp_display_set_link_status_bad(connector);
+	msm_dp_display_unprepare(msm_dp_display);
+	return rc;
+}
+
+int msm_dp_display_enable_helper(struct msm_dp *msm_dp_display,
+				 struct msm_dp_panel *msm_dp_panel,
+				 const struct msm_dp_mst_slot_info *slots)
+{
+	return msm_dp_display_enable_helper_cb(msm_dp_display, msm_dp_panel,
+					     slots, NULL);
 }
 
 void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
@@ -1833,7 +2232,14 @@ void msm_dp_display_unprepare(struct msm_dp *msm_dp_display)
 	if (dp->link->sink_count == 0)
 		msm_dp_link_psm_config(dp->link, &dp->link->link_caps, true);
 
-	msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
+	/*
+	 * msm_dp_irq_hpd_handle() takes this same lock around
+	 * msm_dp_ctrl_link_maintenance(), which touches the same FEC/DSC
+	 * and clock state as off_link(); take it here too so an HPD IRQ
+	 * can't run link maintenance concurrently with this teardown.
+	 */
+	scoped_guard(mutex, &dp->plugged_lock)
+		msm_dp_ctrl_off_link(dp->ctrl, dp->panel);
 
 	if (dp->link->sink_count == 0 || msm_dp_display->mst_active)
 		/* re-init the PHY so that we can listen to Dongle disconnect */
