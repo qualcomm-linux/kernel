@@ -23111,6 +23111,7 @@ S:	Maintained
 F:	Documentation/devicetree/bindings/misc/qcom,fastrpc.yaml
 F:	drivers/misc/fastrpc.c
 F:	include/uapi/misc/fastrpc.h
+F:	tools/testing/selftests/fastrpc/
 
 QUALCOMM HAMOA EMBEDDED CONTROLLER DRIVER
 M:	Anvesh Jain P <anvesh.p@oss.qualcomm.com>

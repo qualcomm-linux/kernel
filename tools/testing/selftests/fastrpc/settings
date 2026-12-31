@@ -1,0 +1,2 @@
+# Eight domain/PD combinations, each bounded to 120s, plus capability queries.
+timeout=1200
